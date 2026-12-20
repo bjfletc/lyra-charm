@@ -28,6 +28,7 @@
 #include "lyra_adpcm.hpp"
 #include "lyra_audio.hpp"
 #include "lyra_battery.hpp"
+#include "lyra_ble_audio.hpp"
 #include "lyra_config.hpp"
 #include "lyra_hal.hpp"
 #include "lyra_logger.hpp"
@@ -89,6 +90,7 @@ uint64_t g_last_bridge_probe_ms  = 0;
 bool     g_bridge_online         = true;
 bool     g_bridge_via_tailscale  = false;
 bool     g_gemini_direct_mode    = false;
+bool     g_last_wifi_connected   = false;
 uint64_t g_gemini_direct_cooldown_until_ms = 0;
 
 // Pixel 5G <-> BLE 5.0 Voice & Availability Relay state
@@ -100,22 +102,31 @@ std::string g_ble_relay_via         = "5G BLE";
 uint64_t    g_ble_relay_last_ms     = 0;
 uint32_t    g_ble_voice_req_id      = 0;
 
-bool        g_ble_reply_active      = false;
-bool        g_ble_reply_done        = false;
-bool        g_ble_reply_ok          = false;
-uint32_t    g_ble_reply_id          = 0;
-std::string g_ble_reply_mode;
-std::string g_ble_reply_kind;
-std::string g_ble_reply_title;
-std::string g_ble_reply_headline;
-std::string g_ble_reply_subtitle;
-int         g_ble_reply_timer_sec   = 0;
-std::string g_ble_reply_timer_label;
-std::string g_ble_reply_error;
-uint8_t*    g_ble_reply_adpcm_buf   = nullptr;
-size_t      g_ble_reply_adpcm_cap   = 0;
-size_t      g_ble_reply_adpcm_len   = 0;
-size_t      g_ble_reply_expected    = 0;
+bool                  g_ble_reply_active      = false;
+bool                  g_ble_reply_done        = false;
+bool                  g_ble_reply_ok          = false;
+uint32_t              g_ble_reply_id          = 0;
+bool                  g_ble_ack_ready         = false;
+bool                  g_ble_ack_relaying      = false;
+bool                  g_ble_audio_ack_rx      = false;
+uint16_t              g_ble_audio_ack_next    = 0;
+std::vector<uint16_t> g_ble_audio_ack_missing;
+uint32_t              g_ble_last_tx_bytes     = 0;
+uint32_t              g_ble_last_tx_chunks    = 0;
+uint32_t              g_ble_last_tx_retries   = 0;
+bool                  g_ble_last_ack_ok       = false;
+std::string           g_ble_reply_mode;
+std::string           g_ble_reply_kind;
+std::string           g_ble_reply_title;
+std::string           g_ble_reply_headline;
+std::string           g_ble_reply_subtitle;
+int                   g_ble_reply_timer_sec   = 0;
+std::string           g_ble_reply_timer_label;
+std::string           g_ble_reply_error;
+uint8_t*              g_ble_reply_adpcm_buf   = nullptr;
+size_t                g_ble_reply_adpcm_cap   = 0;
+size_t                g_ble_reply_adpcm_len   = 0;
+size_t                g_ble_reply_expected    = 0;
 
 uint64_t g_last_touch_ms         = 0;
 uint64_t g_last_boot_release_ms = 0;
@@ -245,8 +256,17 @@ bool parseAvailabilityFlag(const std::string& body, const char* tier_key, bool d
     return default_val;
 }
 
+void setBridgeOnlineState(bool online) {
+    bool changed    = (g_bridge_online != online);
+    g_bridge_online = online;
+    g_system_hal.setBridgeOnline(online);
+    if (changed) {
+        g_protocol.broadcastTelemetry();
+    }
+}
+
 void markAllModesOffline(const char* reason) {
-    g_bridge_online      = false;
+    setBridgeOnlineState(false);
     g_gemini_direct_mode = false;
     g_ui.setModeAvailable(lyra::BrainMode::Gemma, false, reason);
     g_ui.setModeAvailable(lyra::BrainMode::Gemini, false, reason);
@@ -254,7 +274,7 @@ void markAllModesOffline(const char* reason) {
 }
 
 void markPcModesOffline(const char* reason) {
-    g_bridge_online = false;
+    setBridgeOnlineState(false);
     g_ui.setModeAvailable(lyra::BrainMode::Gemma, false, reason);
     g_ui.setModeAvailable(lyra::BrainMode::Antigravity, false, reason);
 }
@@ -456,9 +476,33 @@ bool handleBleRelayCommand(const std::string& line) {
         return true;
     }
 
+    if (line.find("\"voice_ack\"") != std::string::npos) {
+        lyra::BleVoiceAck ack;
+        if (lyra::parseBleVoiceAckJson(line, ack)
+            && !lyra::isStaleBleReplyId(ack.req_id, g_ble_reply_id, g_ble_reply_active)) {
+            if (ack.stage == "ready") {
+                g_ble_ack_ready = true;
+            } else if (ack.stage == "relaying") {
+                g_ble_ack_relaying = true;
+            }
+        }
+        return true;
+    }
+
+    if (line.find("\"audio_ack\"") != std::string::npos) {
+        lyra::BleAudioAck ack;
+        if (lyra::parseBleAudioAckJson(line, ack)
+            && !lyra::isStaleBleReplyId(ack.req_id, g_ble_reply_id, g_ble_reply_active)) {
+            g_ble_audio_ack_next    = ack.next_seq;
+            g_ble_audio_ack_missing = ack.missing;
+            g_ble_audio_ack_rx      = true;
+        }
+        return true;
+    }
+
     if (line.find("\"voice_reply_end\"") != std::string::npos) {
         uint32_t rid = extractJsonUintField(line, "id", 0);
-        if (g_ble_reply_active && (rid == 0 || rid == g_ble_reply_id)) {
+        if (!lyra::isStaleBleReplyId(rid, g_ble_reply_id, g_ble_reply_active)) {
             g_ble_reply_ok    = extractJsonBoolField(line, "ok", true);
             g_ble_reply_error = extractJsonStringField(line, "error");
             g_ble_reply_done  = true;
@@ -468,7 +512,7 @@ bool handleBleRelayCommand(const std::string& line) {
 
     if (line.find("\"voice_reply\"") != std::string::npos) {
         uint32_t rid = extractJsonUintField(line, "id", 0);
-        if (g_ble_reply_active && (rid == 0 || rid == g_ble_reply_id)) {
+        if (!lyra::isStaleBleReplyId(rid, g_ble_reply_id, g_ble_reply_active)) {
             g_ble_reply_mode      = extractJsonStringField(line, "mode");
             g_ble_reply_kind      = extractJsonStringField(line, "kind");
             g_ble_reply_title     = extractJsonStringField(line, "title");
@@ -509,7 +553,7 @@ void probeBridgeAvailability(uint64_t now) {
     g_last_bridge_probe_ms = now;
     if (WiFi.status() != WL_CONNECTED) {
         if (g_ble_transport.isConnected()) {
-            g_bridge_online = false;
+            setBridgeOnlineState(false);
             applyBleRelayAvailability(now);
             return;
         }
@@ -550,7 +594,7 @@ void probeBridgeAvailability(uint64_t now) {
             std::string body = http.getString().c_str();
             http.end();
 
-            g_bridge_online        = true;
+            setBridgeOnlineState(true);
             g_bridge_via_tailscale = https;
             g_gemini_direct_mode   = false;
 
@@ -574,7 +618,7 @@ void probeBridgeAvailability(uint64_t now) {
         return;
     }
     // Wi-Fi connected, but LAN/Tailscale failed while Pixel BLE is connected -> let BLE 5G relay keep cards alive
-    g_bridge_online = false;
+    setBridgeOnlineState(false);
     if (g_ble_relay_ready && (now - g_ble_relay_last_ms) <= BLE_RELAY_STALE_MS) {
         applyBleRelayAvailability(now);
     } else {
@@ -1175,6 +1219,15 @@ bool processBleRelayVoiceTurn(const uint8_t* adpcm_data,
     g_ble_reply_active    = true;
     g_ble_reply_done      = false;
     g_ble_reply_ok        = false;
+    g_ble_ack_ready       = false;
+    g_ble_ack_relaying    = false;
+    g_ble_audio_ack_rx    = false;
+    g_ble_audio_ack_next  = 0;
+    g_ble_audio_ack_missing.clear();
+    g_ble_last_tx_bytes   = 0;
+    g_ble_last_tx_chunks  = 0;
+    g_ble_last_tx_retries = 0;
+    g_ble_last_ack_ok     = false;
     g_ble_reply_mode.clear();
     g_ble_reply_kind.clear();
     g_ble_reply_title.clear();
@@ -1191,34 +1244,170 @@ bool processBleRelayVoiceTurn(const uint8_t* adpcm_data,
                                         : "GEMINI 4 HELIUM";
     g_ui.showCard(lyra::CardType::Text, think_title, "Thinking...", "5G BLE Relay", now);
 
-    // 1. Announce incoming BLE voice request to Pixel Companion
+    const bool     framed       = simulated_text.empty();
+    const size_t   tx_bytes     = framed ? adpcm_bytes : 0U;
+    const uint16_t total_chunks = framed
+                                      ? lyra::computeBleChunkCount(adpcm_bytes, lyra::kBleAudioDefaultChunkBytes)
+                                      : 0U;
+    g_ble_last_tx_bytes  = static_cast<uint32_t>(tx_bytes);
+    g_ble_last_tx_chunks = static_cast<uint32_t>(total_chunks);
+
+    // 1. Announce incoming BLE voice request & wait up to 2500ms (retry once at 1200ms) for ready ACK
     std::string req_hdr = std::string("{\"type\":\"voice_req\",\"id\":") + std::to_string(req_id)
-                          + ",\"mode\":\"" + lyra::brainModeToString(g_ui.mode())
-                          + "\",\"bytes\":" + std::to_string(simulated_text.empty() ? adpcm_bytes : 0U)
+                          + ",\"mode\":" + lyra::json::quote(lyra::brainModeToString(g_ui.mode()))
+                          + ",\"bytes\":" + std::to_string(tx_bytes)
                           + ",\"samples\":" + std::to_string(samples)
-                          + ",\"codec\":\"ima_adpcm\"";
+                          + ",\"chunks\":" + std::to_string(total_chunks)
+                          + ",\"chunk_size\":" + std::to_string(lyra::kBleAudioDefaultChunkBytes)
+                          + ",\"codec\":\"ima_adpcm\",\"framed\":" + (framed ? "true" : "false");
     if (!simulated_text.empty()) {
-        req_hdr += ",\"text\":\"" + simulated_text + "\"";
+        req_hdr += ",\"text\":" + lyra::json::quote(simulated_text);
     }
     req_hdr += "}";
-    g_ble_transport.sendTelemetry(req_hdr);
-    delay(25);
 
-    // 2. Stream 4-bit IMA-ADPCM chunks over BLE_AUDIO_STREAM_UUID (460B paced notifies)
-    bool sent_ok = true;
-    if (simulated_text.empty()) {
-        sent_ok = g_ble_transport.sendAudioChunk(adpcm_data, adpcm_bytes);
-        delay(25);
+    bool sent_ok = g_ble_transport.sendTelemetry(req_hdr);
+    uint64_t ready_start = g_system_hal.millis();
+    bool     retried_req = false;
+    while (sent_ok && !g_ble_ack_ready && !g_ble_reply_done && g_ble_transport.isConnected()
+           && (g_system_hal.millis() - ready_start) < 2500ULL) {
+        if (!retried_req && (g_system_hal.millis() - ready_start) >= 1200ULL) {
+            retried_req = true;
+            ++g_ble_last_tx_retries;
+            g_ble_transport.sendTelemetry(req_hdr);
+        }
+        g_ble_transport.poll();
+        g_usb_transport.poll();
+        delay(5);
     }
 
-    // 3. Signal end of upload
-    std::string req_end = std::string("{\"type\":\"voice_req_end\",\"id\":") + std::to_string(req_id)
-                          + ",\"bytes\":" + std::to_string(simulated_text.empty() ? adpcm_bytes : 0U) + "}";
-    g_ble_transport.sendTelemetry(req_end);
+    if (!sent_ok || (!g_ble_ack_ready && !g_ble_reply_done)) {
+        g_ble_reply_active = false;
+        if (g_ble_reply_adpcm_buf != nullptr) {
+            free(g_ble_reply_adpcm_buf);
+            g_ble_reply_adpcm_buf = nullptr;
+            g_ble_reply_adpcm_cap = 0;
+        }
+        uint64_t t_err = g_system_hal.millis();
+        g_ble_reply_error = "Open Lyra App";
+        g_ui.setSpeaking(false, t_err);
+        g_ui.showCard(lyra::CardType::Text, "BLE RELAY ERR", "Open Lyra App", "No 5G Relay ACK", t_err);
+        g_logger.warn("BLE_VOICE", "No voice_ack ready received (req=" + std::to_string(req_id) + ")");
+        return false;
+    }
+
+    // 2. Windowed selective-repeat upload of 6-byte framed 440B IMA-ADPCM chunks (6 chunks/window)
+    auto sendSeqFrame = [&](uint16_t seq) -> bool {
+        size_t offset = static_cast<size_t>(seq) * lyra::kBleAudioDefaultChunkBytes;
+        if (offset >= adpcm_bytes) return false;
+        size_t payload_len = std::min<size_t>(lyra::kBleAudioDefaultChunkBytes, adpcm_bytes - offset);
+        return g_ble_transport.sendAudioFrame(
+            static_cast<uint16_t>(req_id & 0xFFFFU), seq, adpcm_data + offset, payload_len);
+    };
+
+    if (framed && total_chunks > 0) {
+        for (uint16_t win_start = 0; win_start < total_chunks && sent_ok;
+             win_start = static_cast<uint16_t>(win_start + lyra::kBleAudioWindowChunks)) {
+            uint16_t win_end = std::min<uint16_t>(
+                total_chunks, static_cast<uint16_t>(win_start + lyra::kBleAudioWindowChunks));
+
+            // Initial transmission of window [win_start, win_end)
+            for (uint16_t seq = win_start; seq < win_end; ++seq) {
+                if (!g_ble_transport.isConnected()) {
+                    sent_ok = false;
+                    break;
+                }
+                if (!sendSeqFrame(seq)) {
+                    ++g_ble_last_tx_retries;
+                }
+                g_ble_transport.poll();
+                delay(12);
+            }
+
+            std::string win_msg = std::string("{\"type\":\"voice_win\",\"id\":") + std::to_string(req_id)
+                                  + ",\"win_end\":" + std::to_string(win_end) + "}";
+
+            bool win_acked = false;
+            for (int attempt = 0; attempt <= 4 && sent_ok && g_ble_transport.isConnected(); ++attempt) {
+                g_ble_audio_ack_rx = false;
+                g_ble_audio_ack_missing.clear();
+                g_ble_transport.sendTelemetry(win_msg);
+
+                uint64_t ack_t0 = g_system_hal.millis();
+                while (!g_ble_audio_ack_rx && !g_ble_reply_done && g_ble_transport.isConnected()
+                       && (g_system_hal.millis() - ack_t0) < 2500ULL) {
+                    g_ble_transport.poll();
+                    g_usb_transport.poll();
+                    delay(5);
+                }
+
+                if (g_ble_audio_ack_rx && g_ble_audio_ack_missing.empty()
+                    && g_ble_audio_ack_next >= win_end) {
+                    win_acked = true;
+                    break;
+                }
+
+                if (attempt == 4) {
+                    break;
+                }
+
+                // Retransmit ONLY the reported missing seqs (or whole window if ACK timed out)
+                if (g_ble_audio_ack_rx && !g_ble_audio_ack_missing.empty()) {
+                    auto missing_copy = g_ble_audio_ack_missing;
+                    for (uint16_t mseq : missing_copy) {
+                        if (mseq < total_chunks) {
+                            ++g_ble_last_tx_retries;
+                            sendSeqFrame(mseq);
+                            g_ble_transport.poll();
+                            delay(15);
+                        }
+                    }
+                } else {
+                    for (uint16_t seq = win_start; seq < win_end; ++seq) {
+                        ++g_ble_last_tx_retries;
+                        sendSeqFrame(seq);
+                        g_ble_transport.poll();
+                        delay(15);
+                    }
+                }
+            }
+
+            if (!win_acked) {
+                sent_ok           = false;
+                g_ble_reply_error = "BLE Upload Lost";
+                break;
+            }
+        }
+    }
+
+    // 3. Signal end of upload and retry up to 3x every 1200ms until voice_ack(relaying)
+    if (sent_ok) {
+        std::string req_end = std::string("{\"type\":\"voice_req_end\",\"id\":") + std::to_string(req_id)
+                              + ",\"bytes\":" + std::to_string(tx_bytes)
+                              + ",\"chunks\":" + std::to_string(total_chunks) + "}";
+        for (int attempt = 0; attempt < 3 && !g_ble_ack_relaying && !g_ble_reply_done
+                              && g_ble_transport.isConnected();
+             ++attempt) {
+            if (attempt > 0) {
+                ++g_ble_last_tx_retries;
+            }
+            g_ble_transport.sendTelemetry(req_end);
+            uint64_t end_t0 = g_system_hal.millis();
+            while (!g_ble_ack_relaying && !g_ble_reply_done && g_ble_transport.isConnected()
+                   && (g_system_hal.millis() - end_t0) < 1200ULL) {
+                g_ble_transport.poll();
+                g_usb_transport.poll();
+                delay(5);
+            }
+        }
+        g_ble_last_ack_ok = (g_ble_ack_ready && (g_ble_ack_relaying || g_ble_reply_done));
+    }
 
     g_logger.info("BLE_VOICE",
-                  "Relayed " + std::to_string(adpcm_bytes) + " ADPCM bytes over BLE (req="
-                      + std::to_string(req_id) + ", sent_ok=" + (sent_ok ? "true" : "false") + ")");
+                  "Relayed " + std::to_string(tx_bytes) + " ADPCM bytes ("
+                      + std::to_string(total_chunks) + " chunks, retries="
+                      + std::to_string(g_ble_last_tx_retries) + ", ack_ok="
+                      + (g_ble_last_ack_ok ? "true" : "false") + ", req=" + std::to_string(req_id)
+                      + ", sent_ok=" + (sent_ok ? "true" : "false") + ")");
 
     // 4. Wait for Pixel 5G reply metadata + ADPCM audio chunks + voice_reply_end
     uint64_t wait_start = g_system_hal.millis();
@@ -1398,7 +1587,7 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
         last_code = code;
 
         if (code == HTTP_CODE_OK) {
-            g_bridge_online        = true;
+            setBridgeOnlineState(true);
             g_bridge_via_tailscale = https;
 
             std::string mode_str    = http.header("X-Lyra-Mode").c_str();
@@ -1736,9 +1925,11 @@ void setup() {
             return;
         }
         if (line.find("\"ble_voice_probe\"") != std::string::npos) {
-            std::string     mode_req = extractJsonStringField(line, "mode");
-            std::string     sim_text = extractJsonStringField(line, "text");
-            lyra::BrainMode m        = g_ui.mode();
+            std::string     mode_req    = extractJsonStringField(line, "mode");
+            std::string     sim_text    = extractJsonStringField(line, "text");
+            uint32_t        dur_ms      = extractJsonUintField(line, "duration_ms", 0);
+            uint32_t        req_bytes   = extractJsonUintField(line, "bytes", 0);
+            lyra::BrainMode m           = g_ui.mode();
             if (!mode_req.empty() && lyra::parseBrainMode(mode_req, m)) {
                 g_ui.setMode(m);
             }
@@ -1746,24 +1937,33 @@ void setup() {
             if (!sim_text.empty()) {
                 ok = processBleRelayVoiceTurn(nullptr, 0, 16000, g_system_hal.millis(), sim_text);
             } else {
-                constexpr size_t kProbeSamples = 16000;
-                constexpr size_t kProbeAdpcm   = 4 + kProbeSamples / 2;
-                uint8_t*         buf           = static_cast<uint8_t*>(allocPsramOrHeap(kProbeAdpcm));
-                size_t           encoded_bytes = 0;
+                size_t probe_samples = 16000;
+                if (req_bytes >= 64U) {
+                    if (req_bytes > 64000U) req_bytes = 64000U;
+                    probe_samples = static_cast<size_t>(req_bytes - 4U) * 2U;
+                } else if (dur_ms >= 250U) {
+                    if (dur_ms > 8000U) dur_ms = 8000U;
+                    probe_samples = (static_cast<size_t>(dur_ms) * 16000U) / 1000U;
+                }
+                size_t   probe_adpcm   = 4U + (probe_samples + 1U) / 2U;
+                uint8_t* buf           = static_cast<uint8_t*>(allocPsramOrHeap(probe_adpcm));
+                size_t   encoded_bytes = 0;
                 if (buf != nullptr) {
                     lyra::ImaAdpcmStreamEncoder enc;
-                    enc.reset(buf, kProbeAdpcm);
+                    enc.reset(buf, probe_adpcm);
                     int16_t chunk[320];
-                    for (size_t i = 0; i < kProbeSamples; i += 320) {
-                        for (size_t j = 0; j < 320; ++j) {
-                            chunk[j] = static_cast<int16_t>(3000.0f * sinf(2.0f * 3.14159265f * 330.0f * (i + j) / 16000.0f));
+                    for (size_t i = 0; i < probe_samples; i += 320U) {
+                        size_t n = std::min<size_t>(320U, probe_samples - i);
+                        for (size_t j = 0; j < n; ++j) {
+                            chunk[j] = static_cast<int16_t>(
+                                3000.0f * sinf(2.0f * 3.14159265f * 330.0f * (i + j) / 16000.0f));
                         }
-                        enc.encodeChunk(chunk, 320);
+                        enc.encodeChunk(chunk, n);
                     }
                     encoded_bytes = enc.finish();
                 }
                 if (buf != nullptr && encoded_bytes >= 4) {
-                    ok = processBleRelayVoiceTurn(buf, encoded_bytes, kProbeSamples, g_system_hal.millis());
+                    ok = processBleRelayVoiceTurn(buf, encoded_bytes, probe_samples, g_system_hal.millis());
                     free(buf);
                 }
             }
@@ -1774,7 +1974,12 @@ void setup() {
                               + ",\"title\":" + lyra::json::quote(g_ble_reply_title)
                               + ",\"headline\":" + lyra::json::quote(g_ble_reply_headline)
                               + ",\"subtitle\":" + lyra::json::quote(g_ble_reply_subtitle)
-                              + ",\"rx_adpcm\":" + std::to_string(g_ble_reply_adpcm_len) + "}";
+                              + ",\"tx_bytes\":" + std::to_string(g_ble_last_tx_bytes)
+                              + ",\"tx_chunks\":" + std::to_string(g_ble_last_tx_chunks)
+                              + ",\"retries\":" + std::to_string(g_ble_last_tx_retries)
+                              + ",\"ack_ok\":" + (g_ble_last_ack_ok ? "true" : "false")
+                              + ",\"rx_adpcm\":" + std::to_string(g_ble_reply_adpcm_len)
+                              + ",\"error\":" + lyra::json::quote(g_ble_reply_error) + "}";
             g_usb_transport.writeLine(res);
             return;
         }
@@ -1869,7 +2074,7 @@ void setup() {
                 int code   = http.POST(adpcm_buf, encoded_bytes);
                 final_code = code;
                 if (code == HTTP_CODE_OK) {
-                    g_bridge_online        = true;
+                    setBridgeOnlineState(true);
                     g_bridge_via_tailscale = https;
                     via                    = https ? "tailscale" : "lan";
 
@@ -2084,6 +2289,7 @@ void setup() {
 
     g_last_battery_poll_ms = now;
     g_last_mode            = g_ui.mode();
+    g_last_wifi_connected  = (WiFi.status() == WL_CONNECTED);
 
     // Probe Arch PC LAN / Tailscale Funnel availability right at boot so unavailable cards dim immediately
     probeBridgeAvailability(g_system_hal.millis());
@@ -2095,6 +2301,23 @@ void loop() {
     // 1. Poll USB-C CDC Serial JSON-lines & queued BLE GATT commands on loop task
     g_usb_transport.poll();
     g_ble_transport.poll();
+
+    // 1b. Immediate Wi-Fi connect/disconnect transition broadcast so Android auto-toggles 5G BLE Relay!
+    bool wifi_now = (WiFi.status() == WL_CONNECTED);
+    if (wifi_now != g_last_wifi_connected) {
+        g_last_wifi_connected = wifi_now;
+        if (!wifi_now) {
+            g_bridge_online = false;
+            g_system_hal.setBridgeOnline(false);
+        }
+        bool        w = false;
+        std::string s;
+        int         r = 0;
+        g_system_hal.getWifiStatus(w, s, r);
+        g_display_hal.setOverlayTelemetry(g_battery.state().percentage, g_battery.state().present, s);
+        g_protocol.broadcastTelemetry();
+        g_logger.info("WIFI", std::string("Wi-Fi state changed: ") + (wifi_now ? ("connected (" + s + ")") : "disconnected -> relay_needed=true"));
+    }
 
     // 2. Poll physical BOOT button (GPIO 0, active-low):
     //    - Quick tap (< 250ms): wakes device or dismisses active PiP card
@@ -2119,6 +2342,9 @@ void loop() {
                 g_voice_record_start_ms = now;
                 g_voice_last_sec_shown  = 0;
                 g_power.onVoiceActivity(now);
+                if (WiFi.status() != WL_CONNECTED) {
+                    g_protocol.broadcastTelemetry();
+                }
 
                 static constexpr float kListenChime[] = {523.25f, 783.99f};
                 g_audio_hal.playToneChime(kListenChime, 2, 65);

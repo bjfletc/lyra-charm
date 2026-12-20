@@ -5,7 +5,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -121,6 +123,7 @@ data class LyraStatus(
     @SerialName("timer_ringing") val timerRinging: Boolean = false,
     @SerialName("timer_remaining_sec") val timerRemainingSec: Int = 0,
     @SerialName("timer_label") val timerLabel: String = "",
+    @SerialName("relay_needed") val relayNeeded: Boolean = false,
     val colors: ModeColors = ModeColors()
 ) {
     val modeEnum: LyraMode get() = LyraMode.fromWire(activeMode)
@@ -192,6 +195,15 @@ sealed interface LyraCommand {
         val ok: Boolean = true,
         val error: String = ""
     ) : LyraCommand
+    data class VoiceAck(
+        val id: Int,
+        val stage: String
+    ) : LyraCommand
+    data class AudioAck(
+        val id: Int,
+        val nextSeq: Int,
+        val missing: List<Int> = emptyList()
+    ) : LyraCommand
 }
 
 sealed interface LyraResponse {
@@ -203,10 +215,21 @@ sealed interface LyraResponse {
         val mode: String,
         val bytes: Int,
         val samples: Int,
+        val chunks: Int = 0,
+        val chunkSize: Int = 440,
+        val framed: Boolean = false,
         val codec: String = "ima_adpcm",
         val simulatedText: String = ""
     ) : LyraResponse
-    data class VoiceRequestEnd(val id: Int, val bytes: Int) : LyraResponse
+    data class VoiceWindow(
+        val id: Int,
+        val winEnd: Int
+    ) : LyraResponse
+    data class VoiceRequestEnd(
+        val id: Int,
+        val bytes: Int,
+        val chunks: Int = 0
+    ) : LyraResponse
     data class Error(val raw: String, val reason: String) : LyraResponse
 }
 
@@ -339,6 +362,19 @@ object LyraProtocol {
                     put("error", command.error)
                 }
             }
+            is LyraCommand.VoiceAck -> buildJsonObject {
+                put("cmd", "voice_ack")
+                put("id", command.id)
+                put("stage", command.stage)
+            }
+            is LyraCommand.AudioAck -> buildJsonObject {
+                put("cmd", "audio_ack")
+                put("id", command.id)
+                put("next_seq", command.nextSeq)
+                put("missing", buildJsonArray {
+                    command.missing.forEach { add(it) }
+                })
+            }
         }
         return json.encodeToString(JsonObject.serializer(), obj) + "\n"
     }
@@ -402,14 +438,24 @@ object LyraProtocol {
                         mode = element["mode"]?.jsonPrimitive?.contentOrNull ?: "gemini",
                         bytes = element["bytes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
                         samples = element["samples"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        chunks = element["chunks"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        chunkSize = element["chunk_size"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 440,
+                        framed = element["framed"]?.jsonPrimitive?.booleanOrNull ?: false,
                         codec = element["codec"]?.jsonPrimitive?.contentOrNull ?: "ima_adpcm",
                         simulatedText = element["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    )
+                }
+                "voice_win" -> {
+                    LyraResponse.VoiceWindow(
+                        id = element["id"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        winEnd = element["win_end"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
                     )
                 }
                 "voice_req_end" -> {
                     LyraResponse.VoiceRequestEnd(
                         id = element["id"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
-                        bytes = element["bytes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                        bytes = element["bytes"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        chunks = element["chunks"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
                     )
                 }
                 else -> LyraResponse.Error(trimmed, "Unknown response type: $type")

@@ -5,6 +5,8 @@ import com.lyracharm.companion.bluetooth.MockLyraBleTransport
 import com.lyracharm.companion.bluetooth.TransportMode
 import com.lyracharm.companion.logging.LogLevel
 import com.lyracharm.companion.logging.LyraLogger
+import com.lyracharm.companion.network.BridgeStatusFetcher
+import com.lyracharm.companion.network.BridgeStatusParser
 import com.lyracharm.companion.protocol.CardType
 import com.lyracharm.companion.protocol.FontStyleOption
 import com.lyracharm.companion.protocol.LyraMode
@@ -13,7 +15,9 @@ import com.lyracharm.companion.service.PixelRelayReadiness
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -175,5 +179,89 @@ class LyraViewModelTest {
         assertEquals("overnight_battery", mock.lastShutdownReason)
         assertEquals(ConnectionState.DISCONNECTED, vm.uiState.value.connectionState)
         assertTrue(vm.uiState.value.snackbarMessage?.contains("powered off", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun autoRelayEnablesOffWifiDebouncesOnRejoinAndRespectsManualOverride() = runTest(testDispatcher) {
+        val logger = LyraLogger(logcatSink = { _, _, _ -> })
+        val mock = MockLyraBleTransport(
+            logger = logger,
+            connectDelayMs = 0L,
+            rebootStepDelayMs = 0L,
+            enableTelemetryHeartbeat = false
+        )
+        var bridgePollCount = 0
+        var persistedAutoRelay: Boolean? = null
+        val fakeFetcher = BridgeStatusFetcher { url ->
+            bridgePollCount++
+            BridgeStatusParser.parse("""{"ollama":{"online":true},"gemini":{"configured":true}}""", url)
+        }
+        val vm = LyraViewModel(
+            transport = mock,
+            logger = logger,
+            bridgeFetcher = fakeFetcher,
+            autoConnectOnStart = true,
+            enableBridgePolling = false,
+            initialAutoRelayEnabled = true,
+            onAutoRelayEnabledChanged = { persistedAutoRelay = it },
+            autoRelayPauseDebounceMs = 10_000L
+        )
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.bridgeActive)
+        assertTrue(vm.uiState.value.autoRelayEnabled)
+
+        // 1. Charm leaves Wi-Fi -> auto-enables relay + refreshes bridge status immediately
+        mock.simulateWifiState(wifiConnected = false, relayNeeded = true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.bridgeActive)
+        assertTrue(vm.uiState.value.relayAutoActivated)
+        assertEquals(1, bridgePollCount)
+
+        // 2. Charm rejoins Wi-Fi -> stays active during 10s debounce, then auto-pauses
+        mock.simulateWifiState(wifiConnected = true, relayNeeded = false)
+        runCurrent()
+        assertTrue(vm.uiState.value.bridgeActive)
+
+        advanceTimeBy(9_500L)
+        runCurrent()
+        assertTrue(vm.uiState.value.bridgeActive)
+
+        advanceTimeBy(600L)
+        runCurrent()
+        assertFalse(vm.uiState.value.bridgeActive)
+        assertFalse(vm.uiState.value.relayAutoActivated)
+
+        // 3. Charm loses Wi-Fi again -> auto-enables, then user manually pauses -> stays paused!
+        mock.simulateWifiState(wifiConnected = false, relayNeeded = true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.bridgeActive)
+
+        vm.setBridgeActive(false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.bridgeActive)
+        assertTrue(vm.uiState.value.manualRelayPauseInOfflineSession)
+
+        // Another offline telemetry tick must NOT override user's manual pause
+        mock.simulateBatteryTelemetry(88, false, 4050)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.bridgeActive)
+
+        // 4. Rejoining Wi-Fi clears the session manual override so future offline transitions auto-enable again
+        mock.simulateWifiState(wifiConnected = true, relayNeeded = false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.manualRelayPauseInOfflineSession)
+
+        mock.simulateWifiState(wifiConnected = false, relayNeeded = true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.bridgeActive)
+        assertTrue(vm.uiState.value.relayAutoActivated)
+
+        // 5. Disabling auto-relay persists preference and stops auto-activated relay
+        vm.setAutoRelayEnabled(false)
+        advanceUntilIdle()
+        assertEquals(false, persistedAutoRelay)
+        assertFalse(vm.uiState.value.autoRelayEnabled)
+        assertFalse(vm.uiState.value.bridgeActive)
+        assertFalse(vm.uiState.value.relayAutoActivated)
     }
 }

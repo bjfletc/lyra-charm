@@ -9,8 +9,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
@@ -249,5 +252,65 @@ class AndroidBleHelpersTest {
             ),
             order
         )
+    }
+
+    @Test
+    fun framedAudioReassemblerHandlesOutOfOrderDropsSelectiveRetransmitAndRejectsBadFrames() {
+        val totalBytes = 2500
+        val chunkSize = 440
+        val payload = ByteArray(totalBytes) { i -> ((i * 31 + 7) and 0xFF).toByte() }
+        val expectedChunks = (totalBytes + chunkSize - 1) / chunkSize // 6 chunks
+
+        val reassembler = BleFramedAudioReassembler(
+            reqId = 42,
+            expectedBytes = totalBytes,
+            expectedChunks = expectedChunks,
+            chunkSize = chunkSize
+        )
+
+        fun frameFor(seq: Int): ByteArray {
+            val start = seq * chunkSize
+            val end = minOf(totalBytes, start + chunkSize)
+            return BleFramedAudioReassembler.buildFrame(42, seq, payload.copyOfRange(start, end))
+        }
+
+        // Wrong req_id, out-of-range seq, and truncated frames are rejected cleanly
+        assertFalse(reassembler.acceptFrame(BleFramedAudioReassembler.buildFrame(99, 0, byteArrayOf(1, 2, 3))))
+        assertFalse(reassembler.acceptFrame(BleFramedAudioReassembler.buildFrame(42, expectedChunks, byteArrayOf(1, 2))))
+        assertFalse(reassembler.acceptFrame(byteArrayOf(42, 0, 0)))
+        assertEquals(0, reassembler.receivedChunkCount())
+
+        // Deliver window out of order with chunks 1 and 4 dropped
+        assertTrue(reassembler.acceptFrame(frameFor(0)))
+        assertTrue(reassembler.acceptFrame(frameFor(3)))
+        assertTrue(reassembler.acceptFrame(frameFor(2)))
+        assertTrue(reassembler.acceptFrame(frameFor(5)))
+
+        assertEquals(listOf(1, 4), reassembler.missingInRange(6))
+        assertEquals(1, reassembler.contiguousNextSeq())
+        // Incomplete -> assembleIfComplete MUST return null!
+        assertNull(reassembler.assembleIfComplete())
+
+        // Retransmit only missing chunks 1 and 4
+        assertTrue(reassembler.acceptFrame(frameFor(4)))
+        assertEquals(listOf(1), reassembler.missingInRange(6))
+        assertTrue(reassembler.acceptFrame(frameFor(1)))
+
+        assertTrue(reassembler.missingInRange(6).isEmpty())
+        assertEquals(expectedChunks, reassembler.contiguousNextSeq())
+
+        val assembled = reassembler.assembleIfComplete()
+        assertNotNull(assembled)
+        assertArrayEquals(payload, assembled)
+
+        // Truncated expectedBytes mismatch must also return null
+        val badLengthReassembler = BleFramedAudioReassembler(
+            reqId = 7,
+            expectedBytes = 20,
+            expectedChunks = 1,
+            chunkSize = 440
+        )
+        assertTrue(badLengthReassembler.acceptFrame(BleFramedAudioReassembler.buildFrame(7, 0, ByteArray(10))))
+        assertNull(badLengthReassembler.assembleIfComplete())
     }
 }

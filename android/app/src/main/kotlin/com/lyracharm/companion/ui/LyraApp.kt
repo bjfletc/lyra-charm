@@ -38,7 +38,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,18 @@ fun LyraApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var bridgeServiceStartedOnce by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.bridgeActive) {
+        if (state.bridgeActive) {
+            bridgeServiceStartedOnce = true
+            val modeLabel = "${state.status.modeEnum.displayName} · ${state.status.modeEnum.subtitle}"
+            onToggleBridgeService(true, modeLabel)
+        } else if (bridgeServiceStartedOnce) {
+            val modeLabel = "${state.status.modeEnum.displayName} · ${state.status.modeEnum.subtitle}"
+            onToggleBridgeService(false, modeLabel)
+        }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val message = state.snackbarMessage
@@ -78,8 +92,6 @@ fun LyraApp(
     }
 
     val handleBridgeToggle: (Boolean) -> Unit = { enable ->
-        val modeLabel = "${state.status.modeEnum.displayName} · ${state.status.modeEnum.subtitle}"
-        onToggleBridgeService(enable, modeLabel)
         viewModel.setBridgeActive(enable)
     }
 
@@ -251,6 +263,7 @@ private fun WorkspacePaneContent(
         LyraTab.HOME -> OverviewPane(
             state = state,
             onToggleBridge = onToggleBridge,
+            onToggleAutoRelay = viewModel::setAutoRelayEnabled,
             onPushCard = viewModel::pushQuickCard,
             onDismissCard = viewModel::dismissCard,
             onRefreshBridgeStatus = viewModel::refreshBridgeStatus,

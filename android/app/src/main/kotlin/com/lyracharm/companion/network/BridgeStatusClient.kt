@@ -282,6 +282,27 @@ data class BridgeBackendsSnapshot(
         }
 
         fun backendsEndpoint(raw: String): String = "${normalizeBaseUrl(raw)}/backends"
+
+        fun isPrivateLanUrl(url: String): Boolean {
+            val normalized = normalizeBaseUrl(url)
+            val host = runCatching { URL(normalized).host.lowercase() }.getOrDefault("").trim()
+            if (host.isEmpty()) return false
+            if (host == "localhost" || host == "::1" || host.endsWith(".local")) return true
+            val parts = host.split('.')
+            if (parts.size == 4) {
+                val a = parts[0].toIntOrNull() ?: return false
+                val b = parts[1].toIntOrNull() ?: return false
+                if (parts[2].toIntOrNull() == null || parts[3].toIntOrNull() == null) return false
+                return when {
+                    a == 127 -> true
+                    a == 10 -> true
+                    a == 192 && b == 168 -> true
+                    a == 172 && b in 16..31 -> true
+                    else -> false
+                }
+            }
+            return false
+        }
     }
 }
 
@@ -401,6 +422,7 @@ class HttpBridgeStatusFetcher(
     private val fallbackUrl: String = BuildConfig.LYRA_TAILSCALE_BRIDGE_URL,
     private val authToken: String = BuildConfig.LYRA_BRIDGE_AUTH_TOKEN,
     private val geminiProbe: GeminiDirectProbe = HttpGeminiDirectProbe(),
+    private val isOnCellularOnly: () -> Boolean = { false },
     private val singleEndpointFetcher: ((String, Int) -> BridgeBackendsSnapshot)? = null
 ) : BridgeStatusFetcher {
 
@@ -438,20 +460,29 @@ class HttpBridgeStatusFetcher(
 
     override suspend fun fetch(baseUrl: String): BridgeBackendsSnapshot = withContext(Dispatchers.IO) {
         val primary = BridgeBackendsSnapshot.normalizeBaseUrl(baseUrl)
-        val first = fetchSingle(primary, connectTimeoutMs)
-        if (first.reachable) {
-            return@withContext first
-        }
-        var lastUrl = primary
         val fbRaw = fallbackUrl.trim()
-        if (fbRaw.isNotEmpty()) {
-            val secondary = BridgeBackendsSnapshot.normalizeBaseUrl(fbRaw)
-            if (!secondary.equals(primary, ignoreCase = true)) {
-                lastUrl = secondary
-                val second = fetchSingle(secondary, maxOf(connectTimeoutMs, 3_500))
-                if (second.reachable) {
-                    return@withContext second
-                }
+        val secondary = if (fbRaw.isNotEmpty()) BridgeBackendsSnapshot.normalizeBaseUrl(fbRaw) else ""
+        val hasDistinctSecondary = secondary.isNotEmpty() && !secondary.equals(primary, ignoreCase = true)
+
+        val candidates = buildList {
+            val skipPrimaryLan = isOnCellularOnly() &&
+                BridgeBackendsSnapshot.isPrivateLanUrl(primary) &&
+                hasDistinctSecondary &&
+                !BridgeBackendsSnapshot.isPrivateLanUrl(secondary)
+            if (!skipPrimaryLan) {
+                add(primary to connectTimeoutMs)
+            }
+            if (hasDistinctSecondary) {
+                add(secondary to maxOf(connectTimeoutMs, 3_500))
+            }
+        }
+
+        var lastUrl = primary
+        for ((candidateUrl, timeout) in candidates) {
+            lastUrl = candidateUrl
+            val snap = fetchSingle(candidateUrl, timeout)
+            if (snap.reachable) {
+                return@withContext snap
             }
         }
         // Both LAN & Tailscale bridge endpoints failed -> probe Gemini Direct Cloud

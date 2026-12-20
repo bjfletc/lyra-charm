@@ -30,6 +30,7 @@ import com.lyracharm.companion.protocol.LyraSettingsUpdate
 import com.lyracharm.companion.protocol.LyraStatus
 import com.lyracharm.companion.protocol.ModeColors
 import com.lyracharm.companion.protocol.WifiNetworkEntry
+import com.lyracharm.companion.service.LyraBridgeService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -421,6 +422,21 @@ class MockLyraBleTransport(
         logger.d(TAG, "Telemetry notify: battery=${batteryPct}% charging=$charging voltage=${voltageMv}mV")
     }
 
+    /** Utility for tests to simulate the charm joining/leaving Wi-Fi or signaling relay_needed. */
+    fun simulateWifiState(
+        wifiConnected: Boolean,
+        relayNeeded: Boolean = !wifiConnected,
+        activeSsid: String = if (wifiConnected) "Home-WiFi" else ""
+    ) {
+        _status.update {
+            it.copy(
+                wifiConnected = wifiConnected,
+                relayNeeded = relayNeeded,
+                activeSsid = activeSsid
+            )
+        }
+    }
+
     override fun close() {
         heartbeatJob?.cancel()
         heartbeatJob = null
@@ -712,6 +728,116 @@ class GattWriteQueue(
 }
 
 /**
+ * Lossless 6-byte sequence-framed BLE audio reassembler matching firmware `lyra_ble_audio.hpp`.
+ * Header layout (little-endian uint16 fields):
+ *   [req_id_lo, req_id_hi, seq_lo, seq_hi, len_lo, len_hi] + payload (<= chunkSize bytes)
+ */
+class BleFramedAudioReassembler(
+    val reqId: Int,
+    val expectedBytes: Int,
+    val expectedChunks: Int,
+    val chunkSize: Int = DEFAULT_CHUNK_SIZE
+) {
+    private val lock = Any()
+    private val slots: Array<ByteArray?> = arrayOfNulls(expectedChunks.coerceAtLeast(0))
+
+    fun acceptFrame(frame: ByteArray): Boolean {
+        if (frame.size < HEADER_BYTES) return false
+        val frameReqId = (frame[0].toInt() and 0xFF) or ((frame[1].toInt() and 0xFF) shl 8)
+        val seq = (frame[2].toInt() and 0xFF) or ((frame[3].toInt() and 0xFF) shl 8)
+        val payloadLen = (frame[4].toInt() and 0xFF) or ((frame[5].toInt() and 0xFF) shl 8)
+
+        if (frameReqId != (reqId and 0xFFFF)) return false
+        if (seq < 0 || seq >= slots.size) return false
+        if (payloadLen < 0 || HEADER_BYTES + payloadLen > frame.size) return false
+
+        val payload = frame.copyOfRange(HEADER_BYTES, HEADER_BYTES + payloadLen)
+        synchronized(lock) {
+            slots[seq] = payload
+        }
+        return true
+    }
+
+    fun missingInRange(endExclusive: Int): List<Int> {
+        val clampedEnd = endExclusive.coerceIn(0, slots.size)
+        synchronized(lock) {
+            val missing = mutableListOf<Int>()
+            for (i in 0 until clampedEnd) {
+                if (slots[i] == null) {
+                    missing.add(i)
+                }
+            }
+            return missing
+        }
+    }
+
+    fun contiguousNextSeq(): Int {
+        synchronized(lock) {
+            var next = 0
+            while (next < slots.size && slots[next] != null) {
+                next++
+            }
+            return next
+        }
+    }
+
+    fun receivedChunkCount(): Int {
+        synchronized(lock) {
+            return slots.count { it != null }
+        }
+    }
+
+    fun receivedBytesCount(): Int {
+        synchronized(lock) {
+            var sum = 0
+            for (slot in slots) {
+                if (slot != null) sum += slot.size
+            }
+            return sum
+        }
+    }
+
+    fun assembleIfComplete(): ByteArray? {
+        synchronized(lock) {
+            if (expectedChunks <= 0) {
+                return if (expectedBytes == 0) ByteArray(0) else null
+            }
+            var total = 0
+            for (slot in slots) {
+                if (slot == null) return null
+                total += slot.size
+            }
+            if (total != expectedBytes) return null
+            val out = ByteArray(total)
+            var offset = 0
+            for (slot in slots) {
+                val part = slot!!
+                System.arraycopy(part, 0, out, offset, part.size)
+                offset += part.size
+            }
+            return out
+        }
+    }
+
+    companion object {
+        const val HEADER_BYTES = 6
+        const val DEFAULT_CHUNK_SIZE = 440
+
+        fun buildFrame(reqId: Int, seq: Int, payload: ByteArray): ByteArray {
+            val out = ByteArray(HEADER_BYTES + payload.size)
+            out[0] = (reqId and 0xFF).toByte()
+            out[1] = ((reqId ushr 8) and 0xFF).toByte()
+            out[2] = (seq and 0xFF).toByte()
+            out[3] = ((seq ushr 8) and 0xFF).toByte()
+            out[4] = (payload.size and 0xFF).toByte()
+            out[5] = ((payload.size ushr 8) and 0xFF).toByte()
+            System.arraycopy(payload, 0, out, HEADER_BYTES, payload.size)
+            return out
+        }
+    }
+}
+
+/**
  * Real Android BLE GATT transport for Waveshare ESP32-S3-Touch-AMOLED-1.75-B (Lyra-Charm).
  * Uses exact GATT UUIDs from shared/protocol.json with guarded scanning, MTU 512 negotiation,
  * sequential GATT write queue, NDJSON chunk reassembly, and exponential backoff reconnect.
@@ -735,7 +861,9 @@ class AndroidBleTransport(
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
     override val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
-    private val _status = MutableStateFlow(LyraStatus(wifiConnected = false, activeSsid = "", savedWifiCount = 0))
+    // Start neutral (wifiConnected = true, relayNeeded = false) until first real get_status arrives,
+    // preventing a transient false auto-relay activation during the ~60ms before initial telemetry.
+    private val _status = MutableStateFlow(LyraStatus(wifiConnected = true, activeSsid = "", savedWifiCount = 0))
     override val status: StateFlow<LyraStatus> = _status.asStateFlow()
 
     private val _wifiNetworks = MutableStateFlow<List<WifiNetworkEntry>>(emptyList())
@@ -753,12 +881,18 @@ class AndroidBleTransport(
     @Volatile private var gatt: BluetoothGatt? = null
     @Volatile private var cmdCharacteristic: BluetoothGattCharacteristic? = null
     @Volatile private var audioCharacteristic: BluetoothGattCharacteristic? = null
-    private val voiceRelayClient = BleVoiceRelayClient(logger = logger)
+    private val voiceRelayClient = BleVoiceRelayClient(
+        isOnCellularOnly = { LyraBridgeService.isCellularOnly(context) },
+        logger = logger
+    )
     @Volatile private var relayPrimaryBridgeUrl: String = BridgeBackendsSnapshot.DEFAULT_BRIDGE_URL
     private val voiceRxLock = Any()
     private var activeVoiceReq: LyraResponse.VoiceRequest? = null
+    private var activeVoiceReassembler: BleFramedAudioReassembler? = null
     private var voiceRxBuf = java.io.ByteArrayOutputStream()
+    private var relayingReqId: Int = -1
     private var voiceRelayJob: Job? = null
+    private var priorityRestoreJob: Job? = null
     @Volatile private var negotiatedMtu: Int = DEFAULT_MTU
     private val shutdownAckLock = Any()
     private var pendingShutdownAck: CompletableDeferred<Boolean>? = null
@@ -839,8 +973,11 @@ class AndroidBleTransport(
                     cmdCharacteristic = null
                     audioCharacteristic = null
                     voiceRelayJob?.cancel()
+                    priorityRestoreJob?.cancel()
                     synchronized(voiceRxLock) {
                         activeVoiceReq = null
+                        activeVoiceReassembler = null
+                        relayingReqId = -1
                         voiceRxBuf = java.io.ByteArrayOutputStream()
                     }
                     runCatching { gatt.close() }
@@ -1184,6 +1321,7 @@ class AndroidBleTransport(
         reconnectJob?.cancel()
         serviceSetupJob?.cancel()
         voiceRelayJob?.cancel()
+        priorityRestoreJob?.cancel()
         scanController.stopImmediate(::stopScan)
         gattWriteQueue.cancelAll()
         notifyReassembler.clear()
@@ -1308,8 +1446,32 @@ class AndroidBleTransport(
     private fun handleIncomingAudioChunk(bytes: ByteArray) {
         if (bytes.isEmpty()) return
         synchronized(voiceRxLock) {
-            if (activeVoiceReq != null) {
+            val reassembler = activeVoiceReassembler
+            if (reassembler != null) {
+                reassembler.acceptFrame(bytes)
+            } else if (activeVoiceReq != null) {
                 voiceRxBuf.write(bytes)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestBleConnectionPriorityHigh() {
+        priorityRestoreJob?.cancel()
+        runCatching {
+            gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun scheduleConnectionPriorityRestore() {
+        priorityRestoreJob?.cancel()
+        priorityRestoreJob = scope.launch {
+            delay(PRIORITY_RESTORE_DELAY_MS)
+            if (_connectionState.value == ConnectionState.CONNECTED) {
+                runCatching {
+                    gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+                }
             }
         }
     }
@@ -1330,10 +1492,10 @@ class AndroidBleTransport(
                     activeGatt.writeCharacteristic(
                         char,
                         slice,
-                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     ) == BluetoothStatusCodes.SUCCESS
                 } else {
-                    char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                     char.value = slice
                     activeGatt.writeCharacteristic(char)
                 }
@@ -1343,7 +1505,6 @@ class AndroidBleTransport(
                 return false
             }
             offset = end
-            delay(6L)
         }
         return true
     }
@@ -1351,51 +1512,60 @@ class AndroidBleTransport(
     private fun dispatchBleVoiceRelay(req: LyraResponse.VoiceRequest, audioBytes: ByteArray) {
         voiceRelayJob?.cancel()
         voiceRelayJob = scope.launch {
-            logger.i(
-                TAG,
-                "5G BLE Relay RX req=#${req.id} mode=${req.mode} rxBytes=${audioBytes.size}/${req.bytes} simText=${req.simulatedText.isNotBlank()}"
-            )
-            val result = voiceRelayClient.relayVoice(
-                adpcmBytes = audioBytes,
-                currentMode = req.mode,
-                primaryBridgeUrl = relayPrimaryBridgeUrl,
-                simulatedText = req.simulatedText
-            )
-            if (!result.ok) {
+            try {
+                logger.i(
+                    TAG,
+                    "5G BLE Relay RX req=#${req.id} mode=${req.mode} rxBytes=${audioBytes.size}/${req.bytes} framed=${req.framed} simText=${req.simulatedText.isNotBlank()}"
+                )
+                val result = voiceRelayClient.relayVoice(
+                    adpcmBytes = audioBytes,
+                    currentMode = req.mode,
+                    primaryBridgeUrl = relayPrimaryBridgeUrl,
+                    simulatedText = req.simulatedText
+                )
+                if (!result.ok) {
+                    writeCommand(
+                        LyraCommand.VoiceReplyEnd(
+                            id = req.id,
+                            bytes = 0,
+                            ok = false,
+                            error = result.error
+                        )
+                    )
+                    return@launch
+                }
+                writeCommand(
+                    LyraCommand.VoiceReply(
+                        id = req.id,
+                        mode = result.mode,
+                        kind = result.kind,
+                        title = result.title,
+                        headline = result.headline,
+                        subtitle = result.subtitle,
+                        bytes = result.replyAdpcm.size,
+                        codec = "ima_adpcm",
+                        timerSec = result.timerSec,
+                        timerLabel = result.timerLabel
+                    )
+                )
+                if (result.replyAdpcm.isNotEmpty()) {
+                    streamReplyAdpcmOverBle(result.replyAdpcm)
+                }
                 writeCommand(
                     LyraCommand.VoiceReplyEnd(
                         id = req.id,
-                        bytes = 0,
-                        ok = false,
-                        error = result.error
+                        bytes = result.replyAdpcm.size,
+                        ok = true
                     )
                 )
-                return@launch
+            } finally {
+                synchronized(voiceRxLock) {
+                    if (relayingReqId == req.id) {
+                        relayingReqId = -1
+                    }
+                }
+                scheduleConnectionPriorityRestore()
             }
-            writeCommand(
-                LyraCommand.VoiceReply(
-                    id = req.id,
-                    mode = result.mode,
-                    kind = result.kind,
-                    title = result.title,
-                    headline = result.headline,
-                    subtitle = result.subtitle,
-                    bytes = result.replyAdpcm.size,
-                    codec = "ima_adpcm",
-                    timerSec = result.timerSec,
-                    timerLabel = result.timerLabel
-                )
-            )
-            if (result.replyAdpcm.isNotEmpty()) {
-                streamReplyAdpcmOverBle(result.replyAdpcm)
-            }
-            writeCommand(
-                LyraCommand.VoiceReplyEnd(
-                    id = req.id,
-                    bytes = result.replyAdpcm.size,
-                    ok = true
-                )
-            )
         }
     }
 
@@ -1410,22 +1580,123 @@ class AndroidBleTransport(
             is LyraResponse.Status -> _status.value = response.status
             is LyraResponse.WifiList -> _wifiNetworks.value = response.networks
             is LyraResponse.VoiceRequest -> {
-                synchronized(voiceRxLock) {
-                    activeVoiceReq = response
-                    voiceRxBuf = java.io.ByteArrayOutputStream(maxOf(4096, response.bytes))
+                requestBleConnectionPriorityHigh()
+                val isDuplicateRetry = synchronized(voiceRxLock) {
+                    if (activeVoiceReq?.id == response.id) {
+                        true
+                    } else {
+                        activeVoiceReq = response
+                        relayingReqId = -1
+                        if (response.framed && response.chunks > 0) {
+                            activeVoiceReassembler = BleFramedAudioReassembler(
+                                reqId = response.id,
+                                expectedBytes = response.bytes,
+                                expectedChunks = response.chunks,
+                                chunkSize = response.chunkSize
+                            )
+                            voiceRxBuf = java.io.ByteArrayOutputStream()
+                        } else {
+                            activeVoiceReassembler = null
+                            voiceRxBuf = java.io.ByteArrayOutputStream(maxOf(4096, response.bytes))
+                        }
+                        false
+                    }
                 }
-                logger.i(TAG, "BLE voice_req #${response.id} started (${response.bytes}B, mode=${response.mode})")
+                logger.i(
+                    TAG,
+                    "BLE voice_req #${response.id} ${if (isDuplicateRetry) "retried" else "started"} (${response.bytes}B, chunks=${response.chunks}, framed=${response.framed}, mode=${response.mode})"
+                )
+                scope.launch {
+                    writeCommand(LyraCommand.VoiceAck(id = response.id, stage = "ready"))
+                }
+            }
+            is LyraResponse.VoiceWindow -> {
+                val ackData = synchronized(voiceRxLock) {
+                    val req = activeVoiceReq
+                    val reassembler = activeVoiceReassembler
+                    if (req != null && req.id == response.id && reassembler != null) {
+                        val missing = reassembler.missingInRange(response.winEnd)
+                        val nextSeq = reassembler.contiguousNextSeq()
+                        nextSeq to missing
+                    } else {
+                        null
+                    }
+                }
+                if (ackData != null) {
+                    val (nextSeq, missing) = ackData
+                    logger.d(
+                        TAG,
+                        "BLE voice_win #${response.id} winEnd=${response.winEnd} -> nextSeq=$nextSeq missing=${missing.size}"
+                    )
+                    scope.launch {
+                        writeCommand(
+                            LyraCommand.AudioAck(
+                                id = response.id,
+                                nextSeq = nextSeq,
+                                missing = missing
+                            )
+                        )
+                    }
+                }
             }
             is LyraResponse.VoiceRequestEnd -> {
-                val (req, payload) = synchronized(voiceRxLock) {
-                    val r = activeVoiceReq
-                    val data = voiceRxBuf.toByteArray()
-                    activeVoiceReq = null
-                    voiceRxBuf = java.io.ByteArrayOutputStream()
-                    r to data
+                var alreadyRelaying = false
+                var req: LyraResponse.VoiceRequest? = null
+                var reassembler: BleFramedAudioReassembler? = null
+                var legacyPayload = ByteArray(0)
+
+                synchronized(voiceRxLock) {
+                    if (relayingReqId == response.id) {
+                        alreadyRelaying = true
+                    } else if (activeVoiceReq?.id == response.id) {
+                        req = activeVoiceReq
+                        reassembler = activeVoiceReassembler
+                        legacyPayload = voiceRxBuf.toByteArray()
+                        relayingReqId = response.id
+                        activeVoiceReq = null
+                        activeVoiceReassembler = null
+                        voiceRxBuf = java.io.ByteArrayOutputStream()
+                    }
                 }
-                if (req != null) {
-                    dispatchBleVoiceRelay(req, payload)
+
+                if (alreadyRelaying) {
+                    logger.d(TAG, "BLE voice_req_end #${response.id} retry ignored (already relaying); re-sending ACK")
+                    scope.launch {
+                        writeCommand(LyraCommand.VoiceAck(id = response.id, stage = "relaying"))
+                    }
+                    return
+                }
+
+                val capturedReq = req ?: return
+                scope.launch {
+                    writeCommand(LyraCommand.VoiceAck(id = capturedReq.id, stage = "relaying"))
+                    if (capturedReq.framed && capturedReq.simulatedText.isBlank()) {
+                        val assembled = reassembler?.assembleIfComplete()
+                        if (assembled == null) {
+                            val rxChunks = reassembler?.receivedChunkCount() ?: 0
+                            val rxBytes = reassembler?.receivedBytesCount() ?: 0
+                            logger.w(
+                                TAG,
+                                "BLE voice_req_end #${capturedReq.id} incomplete framed audio: chunks=$rxChunks/${capturedReq.chunks} bytes=$rxBytes/${capturedReq.bytes}"
+                            )
+                            synchronized(voiceRxLock) {
+                                if (relayingReqId == capturedReq.id) relayingReqId = -1
+                            }
+                            writeCommand(
+                                LyraCommand.VoiceReplyEnd(
+                                    id = capturedReq.id,
+                                    bytes = 0,
+                                    ok = false,
+                                    error = "BLE audio incomplete"
+                                )
+                            )
+                            scheduleConnectionPriorityRestore()
+                        } else {
+                            dispatchBleVoiceRelay(capturedReq, assembled)
+                        }
+                    } else {
+                        dispatchBleVoiceRelay(capturedReq, legacyPayload)
+                    }
                 }
             }
             is LyraResponse.Ack -> {
@@ -1450,6 +1721,7 @@ class AndroidBleTransport(
         private const val REQUESTED_MTU = 512
         private const val SCAN_TIMEOUT_MS = 12_000L
         private const val SHUTDOWN_ACK_TIMEOUT_MS = 1_500L
+        private const val PRIORITY_RESTORE_DELAY_MS = 15_000L
     }
 }
 

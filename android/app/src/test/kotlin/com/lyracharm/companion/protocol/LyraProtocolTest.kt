@@ -2,6 +2,7 @@ package com.lyracharm.companion.protocol
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -235,5 +236,46 @@ class LyraProtocolTest {
         assertFalse(st.timerRinging)
         assertEquals(18, st.timerRemainingSec)
         assertEquals("tea", st.timerLabel)
+    }
+
+    @Test
+    fun encodeAndDecodeWindowedFramedBleAudioProtocolAndRelayNeededStatus() {
+        val voiceAck = LyraProtocol.encodeCommand(LyraCommand.VoiceAck(id = 12, stage = "ready"))
+        val voiceAckObj = Json.parseToJsonElement(voiceAck.trim()).jsonObject
+        assertEquals("voice_ack", voiceAckObj["cmd"]?.jsonPrimitive?.content)
+        assertEquals(12, voiceAckObj["id"]?.jsonPrimitive?.int)
+        assertEquals("ready", voiceAckObj["stage"]?.jsonPrimitive?.content)
+
+        val audioAck = LyraProtocol.encodeCommand(LyraCommand.AudioAck(id = 12, nextSeq = 4, missing = listOf(4, 5)))
+        val audioAckObj = Json.parseToJsonElement(audioAck.trim()).jsonObject
+        assertEquals("audio_ack", audioAckObj["cmd"]?.jsonPrimitive?.content)
+        assertEquals(12, audioAckObj["id"]?.jsonPrimitive?.int)
+        assertEquals(4, audioAckObj["next_seq"]?.jsonPrimitive?.int)
+        assertEquals(listOf(4, 5), audioAckObj["missing"]?.jsonArray?.map { it.jsonPrimitive.int })
+
+        val reqResp = LyraProtocol.decodeResponse(
+            """{"type":"voice_req","id":12,"mode":"gemma","bytes":24000,"samples":48000,"chunks":55,"chunk_size":440,"codec":"ima_adpcm","framed":true}"""
+        )
+        assertTrue(reqResp is LyraResponse.VoiceRequest)
+        val req = reqResp as LyraResponse.VoiceRequest
+        assertEquals(12, req.id)
+        assertEquals(55, req.chunks)
+        assertEquals(440, req.chunkSize)
+        assertTrue(req.framed)
+
+        val winResp = LyraProtocol.decodeResponse("""{"type":"voice_win","id":12,"win_end":6}""")
+        assertTrue(winResp is LyraResponse.VoiceWindow)
+        assertEquals(12, (winResp as LyraResponse.VoiceWindow).id)
+        assertEquals(6, winResp.winEnd)
+
+        val endResp = LyraProtocol.decodeResponse("""{"type":"voice_req_end","id":12,"bytes":24000,"chunks":55}""")
+        assertTrue(endResp is LyraResponse.VoiceRequestEnd)
+        assertEquals(55, (endResp as LyraResponse.VoiceRequestEnd).chunks)
+
+        val statusResp = LyraProtocol.decodeResponse("""{"type":"status","wifi_connected":false,"relay_needed":true}""")
+        assertTrue(statusResp is LyraResponse.Status)
+        val st = (statusResp as LyraResponse.Status).status
+        assertFalse(st.wifiConnected)
+        assertTrue(st.relayNeeded)
     }
 }

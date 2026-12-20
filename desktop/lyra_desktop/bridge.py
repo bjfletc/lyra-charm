@@ -194,59 +194,109 @@ def build_lyra_system_prompt(home_city: str = "", now: datetime | None = None) -
 
 
 class ConversationMemory:
-    """Thread-safe short-term multi-turn memory buffer (max 6 turns, 300s TTL)."""
+    """Thread-safe short-term multi-turn memory buffer isolated per brain mode (max 6 turns/mode, 300s TTL)."""
+
+    VALID_MODES: frozenset[str] = frozenset({"gemma", "gemini", "antigravity", "default"})
+    _CUTOFF_REPLY_CUES: tuple[str, ...] = (
+        "i didn't catch that",
+        "didn't catch that",
+    )
 
     def __init__(self, max_turns: int = 6, ttl_sec: float = 300.0) -> None:
         self.max_turns = max(1, int(max_turns))
         self.ttl_sec = max(1.0, float(ttl_sec))
         self._lock = threading.Lock()
-        self._turns: list[tuple[float, str, str]] = []
+        self._turns_by_mode: dict[str, list[tuple[float, str, str]]] = {}
 
-    def _prune_locked(self, now: float | None = None) -> None:
+    @classmethod
+    def _normalize_mode(cls, mode: str | None) -> str:
+        norm = (mode or "default").strip().lower()
+        return norm if norm in cls.VALID_MODES else "default"
+
+    @classmethod
+    def _should_skip_turn(cls, user_text: str, assistant_text: str, *, ok: bool = True) -> bool:
+        if not ok:
+            return True
+        if not user_text or not assistant_text:
+            return True
+        lower_a = assistant_text.lower()
+        if any(cue in lower_a for cue in cls._CUTOFF_REPLY_CUES):
+            return True
+        return False
+
+    def _prune_mode_locked(self, mode_key: str, now: float | None = None) -> list[tuple[float, str, str]]:
         cur = time.monotonic() if now is None else now
         cutoff = cur - self.ttl_sec
-        self._turns = [item for item in self._turns if item[0] >= cutoff]
+        turns = self._turns_by_mode.get(mode_key)
+        if not turns:
+            return []
+        kept = [item for item in turns if item[0] >= cutoff]
+        if kept:
+            self._turns_by_mode[mode_key] = kept
+        else:
+            self._turns_by_mode.pop(mode_key, None)
+        return kept
 
-    def add_turn(self, user_text: str, assistant_text: str, *, now: float | None = None) -> None:
+    def add_turn(
+        self,
+        user_text: str,
+        assistant_text: str,
+        *,
+        mode: str = "default",
+        ok: bool = True,
+        now: float | None = None,
+    ) -> None:
         u = (user_text or "").strip()
         a = (assistant_text or "").strip()
-        if not u or not a:
+        if self._should_skip_turn(u, a, ok=ok):
             return
+        mode_key = self._normalize_mode(mode)
         cur = time.monotonic() if now is None else now
         with self._lock:
-            self._prune_locked(cur)
-            self._turns.append((cur, u, a))
-            if len(self._turns) > self.max_turns:
-                self._turns = self._turns[-self.max_turns :]
+            kept = self._prune_mode_locked(mode_key, cur)
+            kept.append((cur, u, a))
+            if len(kept) > self.max_turns:
+                kept = kept[-self.max_turns :]
+            self._turns_by_mode[mode_key] = kept
 
-    def get_messages(self, *, now: float | None = None) -> list[dict[str, str]]:
-        """Return active turns formatted for Ollama `/api/chat` messages."""
+    def get_messages(self, *, mode: str = "default", now: float | None = None) -> list[dict[str, str]]:
+        """Return active turns for `mode` formatted for Ollama `/api/chat` messages."""
+        mode_key = self._normalize_mode(mode)
         with self._lock:
-            self._prune_locked(now)
+            kept = self._prune_mode_locked(mode_key, now)
             msgs: list[dict[str, str]] = []
-            for _, u, a in self._turns:
+            for _, u, a in kept:
                 msgs.append({"role": "user", "content": u})
                 msgs.append({"role": "assistant", "content": a})
             return msgs
 
-    def get_gemini_contents(self, *, now: float | None = None) -> list[dict[str, Any]]:
-        """Return active turns formatted for Gemini `generateContent` contents."""
+    def get_gemini_contents(self, *, mode: str = "default", now: float | None = None) -> list[dict[str, Any]]:
+        """Return active turns for `mode` formatted for Gemini `generateContent` contents."""
+        mode_key = self._normalize_mode(mode)
         with self._lock:
-            self._prune_locked(now)
+            kept = self._prune_mode_locked(mode_key, now)
             contents: list[dict[str, Any]] = []
-            for _, u, a in self._turns:
+            for _, u, a in kept:
                 contents.append({"role": "user", "parts": [{"text": u}]})
                 contents.append({"role": "model", "parts": [{"text": a}]})
             return contents
 
-    def clear(self) -> None:
+    def clear(self, *, mode: str | None = None) -> None:
         with self._lock:
-            self._turns.clear()
+            if mode is None:
+                self._turns_by_mode.clear()
+            else:
+                self._turns_by_mode.pop(self._normalize_mode(mode), None)
 
-    def summary(self, *, now: float | None = None) -> dict[str, Any]:
+    def summary(self, *, mode: str | None = None, now: float | None = None) -> dict[str, Any]:
         with self._lock:
-            self._prune_locked(now)
-            return {"turns": len(self._turns), "ttl_sec": int(self.ttl_sec)}
+            if mode is not None:
+                kept = self._prune_mode_locked(self._normalize_mode(mode), now)
+                return {"turns": len(kept), "ttl_sec": int(self.ttl_sec)}
+            total = 0
+            for mode_key in list(self._turns_by_mode.keys()):
+                total += len(self._prune_mode_locked(mode_key, now))
+            return {"turns": total, "ttl_sec": int(self.ttl_sec)}
 
 
 class SpendLedger:
@@ -2381,7 +2431,7 @@ class BackendExecutor:
             if is_timer_cancel_command(prompt_text):
                 self._timer_manager.clear_active()
                 reply = "Timer canceled."
-                self._memory.add_turn(prompt_text, reply)
+                self._memory.add_turn(prompt_text, reply, mode="gemma")
                 card = build_pip_card(
                     prompt_text,
                     reply,
@@ -2409,7 +2459,7 @@ class BackendExecutor:
                 timer = self._timer_manager.create(duration_sec, label=label)
                 human = _format_duration_human(duration_sec)
                 reply = f"Timer set for {human}." if not label else f"Set a {human} timer for {label}."
-                self._memory.add_turn(prompt_text, reply)
+                self._memory.add_turn(prompt_text, reply, mode="gemma")
                 hw_label = _truncate_text(_clean_ascii_text(label), 24) if label else "Timer"
                 card = build_pip_card(
                     prompt_text,
@@ -2447,7 +2497,7 @@ class BackendExecutor:
                     cal_summary = lookup_google_calendar()
                 if cal_summary is not None:
                     card = build_pip_card(prompt_text, cal_summary, "gemini", connector_meta={"kind": "calendar"})
-                    self._memory.add_turn(prompt_text, cal_summary)
+                    self._memory.add_turn(prompt_text, cal_summary, mode="gemini")
                     return QueryExecutionResult(
                         prompt=prompt_text,
                         target_mode="gemini",
@@ -2467,7 +2517,7 @@ class BackendExecutor:
                     tasks_summary = lookup_google_tasks()
                 if tasks_summary is not None:
                     card = build_pip_card(prompt_text, tasks_summary, "gemini", connector_meta={"kind": "tasks"})
-                    self._memory.add_turn(prompt_text, tasks_summary)
+                    self._memory.add_turn(prompt_text, tasks_summary, mode="gemini")
                     return QueryExecutionResult(
                         prompt=prompt_text,
                         target_mode="gemini",
@@ -2487,7 +2537,7 @@ class BackendExecutor:
                     mail_summary = lookup_gmail_unread()
                 if mail_summary is not None:
                     card = build_pip_card(prompt_text, mail_summary, "gemini", connector_meta={"kind": "gmail"})
-                    self._memory.add_turn(prompt_text, mail_summary)
+                    self._memory.add_turn(prompt_text, mail_summary, mode="gemini")
                     return QueryExecutionResult(
                         prompt=prompt_text,
                         target_mode="gemini",
@@ -2507,7 +2557,7 @@ class BackendExecutor:
                     drive_summary = lookup_google_drive()
                 if drive_summary is not None:
                     card = build_pip_card(prompt_text, drive_summary, "gemini", connector_meta={"kind": "drive"})
-                    self._memory.add_turn(prompt_text, drive_summary)
+                    self._memory.add_turn(prompt_text, drive_summary, mode="gemini")
                     return QueryExecutionResult(
                         prompt=prompt_text,
                         target_mode="gemini",
@@ -2565,7 +2615,7 @@ class BackendExecutor:
         city = self._config_store.get_home_city() if home_city is None else home_city
         sys_text = system_prompt or build_lyra_system_prompt(city)
         messages: list[dict[str, str]] = [{"role": "system", "content": sys_text}]
-        messages.extend(self._memory.get_messages())
+        messages.extend(self._memory.get_messages(mode="gemma"))
         messages.append({"role": "user", "content": prompt_text})
 
         payload = {
@@ -2686,7 +2736,7 @@ class BackendExecutor:
                 card_kind=card["kind"],
             )
 
-        self._memory.add_turn(prompt_text, reply)
+        self._memory.add_turn(prompt_text, reply, mode="gemma")
         card = build_pip_card(
             prompt_text,
             reply,
@@ -2802,7 +2852,7 @@ class BackendExecutor:
             )
 
         sys_text = system_prompt or build_lyra_system_prompt(city)
-        contents: list[dict[str, Any]] = self._memory.get_gemini_contents()
+        contents: list[dict[str, Any]] = self._memory.get_gemini_contents(mode="gemini")
         contents.append({"role": "user", "parts": [{"text": prompt_text}]})
 
         base_body: dict[str, Any] = {
@@ -2924,7 +2974,7 @@ class BackendExecutor:
 
                     self._availability.mark_ready("gemini")
                     self._spend_ledger.record_spend("llm", candidate_model, self._estimate_gemini_cost(data))
-                    self._memory.add_turn(prompt_text, reply)
+                    self._memory.add_turn(prompt_text, reply, mode="gemini")
                     card = build_pip_card(
                         prompt_text,
                         reply,
@@ -3107,6 +3157,8 @@ class BackendExecutor:
             conversation_id=conv_id or None,
         )
         ok = status in ("dispatched", "completed")
+        if ok:
+            self._memory.add_turn(prompt_text, summary, mode="antigravity", ok=True)
         transport_model_map = {
             "hermes_sidecar": "antigravity-hermes",
             "conversation_service": "antigravity-ls",

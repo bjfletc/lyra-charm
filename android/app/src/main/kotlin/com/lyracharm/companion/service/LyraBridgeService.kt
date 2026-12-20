@@ -25,7 +25,8 @@ data class PixelRelayReadiness(
     val bluetoothEnabled: Boolean = true,
     val internetAvailable: Boolean = true,
     val uplinkLabel: String = "5G / Wi-Fi Ready",
-    val tetheringHint: String = "BLE 5.0 Bridge Ready"
+    val tetheringHint: String = "BLE 5.0 Bridge Ready",
+    val isCellularOnly: Boolean = false
 ) {
     val isReady: Boolean get() = bluetoothEnabled && internetAvailable
 }
@@ -166,8 +167,17 @@ class LyraBridgeService : Service() {
                 bluetoothEnabled = btEnabled,
                 internetAvailable = hasInternet,
                 uplinkLabel = uplink,
-                tetheringHint = tetherHint
+                tetheringHint = tetherHint,
+                isCellularOnly = hasCellular && !hasWifi
             )
+        }
+
+        fun isCellularOnly(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork) }.getOrNull()
+            val hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            val hasCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+            return hasCellular && !hasWifi
         }
 
         fun refreshReadiness(context: Context): PixelRelayReadiness {

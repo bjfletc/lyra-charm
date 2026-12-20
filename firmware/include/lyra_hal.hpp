@@ -118,6 +118,7 @@ public:
     virtual void     getWifiStatus(bool& connected, std::string& active_ssid, int& rssi) const = 0;
     virtual void     printSerial(const std::string& line) = 0;
     virtual uint32_t getPsramKb() const { return 0; }
+    virtual bool     isRelayNeeded() const { return false; }
 };
 
 class IBleTransport {
@@ -1238,8 +1239,15 @@ public:
         return psramFound() ? static_cast<uint32_t>(ESP.getPsramSize() / 1024U) : 0U;
     }
 
+    void setBridgeOnline(bool online) { bridge_online_.store(online); }
+
+    bool isRelayNeeded() const override {
+        return (WiFi.status() != WL_CONNECTED) || !bridge_online_.load();
+    }
+
 private:
-    ShutdownCallback shutdown_handler_;
+    ShutdownCallback  shutdown_handler_;
+    std::atomic<bool> bridge_online_{true};
 };
 
 class Esp32BleTransport final : public IBleTransport {
@@ -1258,7 +1266,8 @@ public:
         telemetry_char_ = svc->createCharacteristic(
             config::BLE_TELEMETRY_NOTIFY_UUID, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::READ);
         audio_char_ = svc->createCharacteristic(
-            config::BLE_AUDIO_STREAM_UUID, NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE_NR);
+            config::BLE_AUDIO_STREAM_UUID,
+            NIMBLE_PROPERTY::NOTIFY | NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
         audio_char_->setCallbacks(&audio_cbs_);
 
         svc->start();
@@ -1272,13 +1281,68 @@ public:
 
     bool isConnected() const override { return connected_.load(); }
 
+    bool notifyReliable(NimBLECharacteristic* ch,
+                        const uint8_t* data,
+                        size_t len,
+                        uint8_t max_retries,
+                        uint16_t backoff_ms) {
+        if (!connected_.load() || ch == nullptr || server_ == nullptr || data == nullptr || len == 0) {
+            return false;
+        }
+        if (ch->getSubscribedCount() == 0) {
+            return false;
+        }
+        size_t peers = server_->getConnectedCount();
+        if (peers == 0) {
+            return false;
+        }
+        bool any_ok = false;
+        for (size_t p = 0; p < peers; ++p) {
+            NimBLEConnInfo peer = server_->getPeerInfo(p);
+            uint16_t       conn = peer.getConnHandle();
+            uint16_t       mtu  = server_->getPeerMTU(conn);
+            size_t         max_payload = (mtu > 3U) ? static_cast<size_t>(mtu - 3U) : 20U;
+            size_t         send_len    = (len > max_payload) ? max_payload : len;
+            bool           peer_ok     = false;
+
+            for (uint8_t attempt = 0; attempt <= max_retries; ++attempt) {
+                if (!connected_.load()) {
+                    return false;
+                }
+                os_mbuf* om = ble_hs_mbuf_from_flat(data, send_len);
+                if (om == nullptr) {
+                    if (attempt < max_retries) {
+                        delay(backoff_ms);
+                    }
+                    continue;
+                }
+                int rc = ble_gatts_notify_custom(conn, ch->getHandle(), om);
+                if (rc == 0) {
+                    peer_ok = true;
+                    break;
+                }
+                if (attempt < max_retries) {
+                    delay(backoff_ms);
+                }
+            }
+            if (peer_ok) {
+                any_ok = true;
+            }
+        }
+        return any_ok;
+    }
+
     bool sendTelemetry(const std::string& json_line) override {
         if (!connected_.load() || telemetry_char_ == nullptr) return false;
         const auto chunks = chunkBleTelemetryFrame(json_line, 180);
         for (size_t i = 0; i < chunks.size(); ++i) {
-            telemetry_char_->setValue(reinterpret_cast<const uint8_t*>(chunks[i].data()),
-                                      chunks[i].size());
-            telemetry_char_->notify();
+            if (!notifyReliable(telemetry_char_,
+                                reinterpret_cast<const uint8_t*>(chunks[i].data()),
+                                chunks[i].size(),
+                                /*max_retries=*/6,
+                                /*backoff_ms=*/15)) {
+                return false;
+            }
             if (i + 1 < chunks.size()) {
                 delay(8);
             }
@@ -1286,20 +1350,46 @@ public:
         return true;
     }
 
+    bool sendAudioFrame(uint16_t req_id,
+                        uint16_t seq,
+                        const uint8_t* payload,
+                        size_t payload_len) {
+        if (!connected_.load() || audio_char_ == nullptr || payload_len > 440U) {
+            return false;
+        }
+        if (payload_len > 0 && payload == nullptr) {
+            return false;
+        }
+        uint8_t frame[6 + 440];
+        frame[0] = static_cast<uint8_t>(req_id & 0xFFU);
+        frame[1] = static_cast<uint8_t>((req_id >> 8) & 0xFFU);
+        frame[2] = static_cast<uint8_t>(seq & 0xFFU);
+        frame[3] = static_cast<uint8_t>((seq >> 8) & 0xFFU);
+        frame[4] = static_cast<uint8_t>(payload_len & 0xFFU);
+        frame[5] = static_cast<uint8_t>((payload_len >> 8) & 0xFFU);
+        if (payload_len > 0) {
+            std::memcpy(frame + 6, payload, payload_len);
+        }
+        return notifyReliable(audio_char_,
+                              frame,
+                              6U + payload_len,
+                              /*max_retries=*/8,
+                              /*backoff_ms=*/15);
+    }
+
     bool sendAudioChunk(const uint8_t* data, size_t len) override {
         if (!connected_.load() || audio_char_ == nullptr || data == nullptr || len == 0) return false;
-        // Keep each notification within the negotiated MTU 512 ATT payload budget (max 509 bytes)
-        // with brief pacing so Android's BLE RX buffer never drops packets on multi-KB ADPCM uploads.
-        constexpr size_t kMaxNotifyBytes = 460;
+        constexpr size_t kMaxNotifyBytes = 440;
         size_t           offset          = 0;
         while (offset < len) {
             if (!connected_.load()) return false;
             size_t chunk = (len - offset > kMaxNotifyBytes) ? kMaxNotifyBytes : (len - offset);
-            audio_char_->setValue(data + offset, chunk);
-            audio_char_->notify();
+            if (!notifyReliable(audio_char_, data + offset, chunk, /*max_retries=*/8, /*backoff_ms=*/15)) {
+                return false;
+            }
             offset += chunk;
             if (offset < len) {
-                delay(10);
+                delay(12);
             }
         }
         return true;
@@ -1354,7 +1444,7 @@ public:
 private:
     static constexpr size_t kMaxQueuedCommands    = 16;
     static constexpr size_t kMaxCommandBytes      = 4096;
-    static constexpr size_t kMaxQueuedAudioChunks = 160;
+    static constexpr size_t kMaxQueuedAudioChunks = 320;
     static constexpr size_t kMaxAudioChunkBytes   = 512;
 
     class ServerCallbacks : public NimBLEServerCallbacks {

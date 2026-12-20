@@ -282,4 +282,49 @@ class BridgeStatusClientTest {
         assertTrue(vm.uiState.value.bridgeStatus.isModeUnavailable(LyraMode.GEMINI))
         assertFalse(vm.uiState.value.bridgeStatus.isModeUnavailable(LyraMode.GEMMA))
     }
+
+    @Test
+    fun cellularDirectRoutingSkipsPrivateLanUrlsAndHitsTailscaleFunnelImmediately() = runTest(testDispatcher) {
+        // RFC1918 & localhost detection
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://192.168.1.100:8765"))
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://10.0.0.15:8765"))
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://172.16.4.2:8765"))
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://172.31.255.1:8765"))
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://127.0.0.1:8765"))
+        assertTrue(BridgeBackendsSnapshot.isPrivateLanUrl("http://localhost:8765"))
+        assertFalse(BridgeBackendsSnapshot.isPrivateLanUrl("http://172.32.0.1:8765"))
+        assertFalse(BridgeBackendsSnapshot.isPrivateLanUrl("https://my-host.tail00000.ts.net"))
+
+        // BleVoiceRelayClient skips LAN IP when on cellular-only 5G
+        val relayClient = BleVoiceRelayClient(
+            fallbackUrl = "https://my-host.tail00000.ts.net",
+            authToken = "dummy-token",
+            isOnCellularOnly = { true },
+            logger = LyraLogger(logcatSink = { _, _, _ -> })
+        )
+        assertEquals(
+            listOf("https://my-host.tail00000.ts.net"),
+            relayClient.candidateUrls("http://192.168.1.100:8765", cellularOnly = true)
+        )
+        assertEquals(
+            listOf("http://192.168.1.100:8765", "https://my-host.tail00000.ts.net"),
+            relayClient.candidateUrls("http://192.168.1.100:8765", cellularOnly = false)
+        )
+
+        // HttpBridgeStatusFetcher also skips LAN IP when on cellular-only 5G
+        val attempted = mutableListOf<String>()
+        val fetcher = HttpBridgeStatusFetcher(
+            fallbackUrl = "https://my-host.tail00000.ts.net",
+            authToken = "",
+            isOnCellularOnly = { true },
+            singleEndpointFetcher = { url, _ ->
+                attempted.add(url)
+                BridgeStatusParser.parse("""{"ollama":{"online":true},"gemini":{"configured":true}}""", url)
+            }
+        )
+        val snap = fetcher.fetch("http://192.168.1.100:8765")
+        assertTrue(snap.reachable)
+        assertTrue(snap.isTailscaleLink)
+        assertEquals(listOf("https://my-host.tail00000.ts.net"), attempted)
+    }
 }

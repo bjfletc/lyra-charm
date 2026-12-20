@@ -14,6 +14,7 @@
 #include "lyra_assets.hpp"
 #include "lyra_audio.hpp"
 #include "lyra_battery.hpp"
+#include "lyra_ble_audio.hpp"
 #include "lyra_config.hpp"
 #include "lyra_hal.hpp"
 #include "lyra_logger.hpp"
@@ -202,6 +203,7 @@ public:
     int                      shutdown_count     = 0;
     std::string              last_shutdown_reason;
     bool                     wifi_connected     = true;
+    bool                     relay_needed       = false;
     std::string              active_ssid        = "Home-5G";
     int                      rssi               = -54;
     std::vector<std::string> serial_prints;
@@ -227,6 +229,7 @@ public:
         out_rssi  = rssi;
     }
     void printSerial(const std::string& line) override { serial_prints.push_back(line); }
+    bool isRelayNeeded() const override { return relay_needed; }
 };
 
 class MockBleTransport : public IBleTransport {
@@ -1607,6 +1610,89 @@ void testNativeHardwareTimerLifecycleAndPostSpeechTimeout() {
     EXPECT_FALSE(h.power.isSleepInhibited());
 }
 
+// ---------------------------------------------------------------------------
+// 25. Framed BLE Audio Pack/Unpack, Selective-Repeat ACK, Stale ID & relay_needed
+// ---------------------------------------------------------------------------
+void testFramedBleAudioSelectiveRepeatAndRelayNeeded() {
+    // 1. 6-byte LE header pack & unpack round-trip + chunk calculation
+    EXPECT_EQ(computeBleChunkCount(0, 440), static_cast<uint16_t>(0));
+    EXPECT_EQ(computeBleChunkCount(440, 440), static_cast<uint16_t>(1));
+    EXPECT_EQ(computeBleChunkCount(441, 440), static_cast<uint16_t>(2));
+    EXPECT_EQ(computeBleChunkCount(24000, 440), static_cast<uint16_t>(55));
+
+    const uint8_t sample_payload[] = {0x11, 0x22, 0x33, 0x44, 0x55};
+    std::vector<uint8_t> frame;
+    EXPECT_TRUE(packBleAudioFrame(0x1234, 0x002A, sample_payload, sizeof(sample_payload), frame));
+    EXPECT_EQ(frame.size(), static_cast<size_t>(kBleAudioHeaderBytes + sizeof(sample_payload)));
+    // Verify exact little-endian wire layout: [req_lo, req_hi, seq_lo, seq_hi, len_lo, len_hi]
+    EXPECT_EQ(frame[0], static_cast<uint8_t>(0x34));
+    EXPECT_EQ(frame[1], static_cast<uint8_t>(0x12));
+    EXPECT_EQ(frame[2], static_cast<uint8_t>(0x2A));
+    EXPECT_EQ(frame[3], static_cast<uint8_t>(0x00));
+    EXPECT_EQ(frame[4], static_cast<uint8_t>(0x05));
+    EXPECT_EQ(frame[5], static_cast<uint8_t>(0x00));
+
+    BleAudioFrameHeader hdr{};
+    const uint8_t*      payload_ptr = nullptr;
+    EXPECT_TRUE(unpackBleAudioFrame(frame.data(), frame.size(), hdr, payload_ptr));
+    EXPECT_EQ(hdr.req_id, static_cast<uint16_t>(0x1234));
+    EXPECT_EQ(hdr.seq, static_cast<uint16_t>(0x002A));
+    EXPECT_EQ(hdr.payload_len, static_cast<uint16_t>(5));
+    EXPECT_TRUE(payload_ptr != nullptr && payload_ptr[0] == 0x11 && payload_ptr[4] == 0x55);
+
+    // Truncated / length-mismatched frame must fail unpack
+    EXPECT_FALSE(unpackBleAudioFrame(frame.data(), frame.size() - 1, hdr, payload_ptr));
+    EXPECT_FALSE(unpackBleAudioFrame(frame.data(), 4, hdr, payload_ptr));
+
+    // 2. Selective-repeat audio_ack & voice_ack parsing
+    BleAudioAck audio_ack;
+    EXPECT_TRUE(parseBleAudioAckJson(
+        R"({"cmd":"audio_ack","id":7,"next_seq":4,"missing":[4,5]})", audio_ack));
+    EXPECT_TRUE(audio_ack.valid);
+    EXPECT_EQ(audio_ack.req_id, static_cast<uint32_t>(7));
+    EXPECT_EQ(audio_ack.next_seq, static_cast<uint16_t>(4));
+    EXPECT_EQ(audio_ack.missing.size(), static_cast<size_t>(2));
+    EXPECT_EQ(audio_ack.missing[0], static_cast<uint16_t>(4));
+    EXPECT_EQ(audio_ack.missing[1], static_cast<uint16_t>(5));
+
+    BleAudioAck clean_ack;
+    EXPECT_TRUE(parseBleAudioAckJson(
+        R"({"cmd":"audio_ack","id":7,"next_seq":6,"missing":[]})", clean_ack));
+    EXPECT_EQ(clean_ack.next_seq, static_cast<uint16_t>(6));
+    EXPECT_TRUE(clean_ack.missing.empty());
+
+    BleVoiceAck vack;
+    EXPECT_TRUE(parseBleVoiceAckJson(R"({"cmd":"voice_ack","id":7,"stage":"ready"})", vack));
+    EXPECT_EQ(vack.req_id, static_cast<uint32_t>(7));
+    EXPECT_EQ(vack.stage, std::string("ready"));
+
+    // 3. Stale req_id rejection
+    EXPECT_FALSE(isStaleBleReplyId(7, 7, true));
+    EXPECT_TRUE(isStaleBleReplyId(6, 7, true));
+    EXPECT_TRUE(isStaleBleReplyId(0, 7, true));
+    EXPECT_TRUE(isStaleBleReplyId(7, 7, false));
+
+    // 4. get_status emits relay_needed=false on Wi-Fi+bridge, true when Wi-Fi off OR bridge off
+    TestHarness h;
+    json::Value st;
+    bool        rn = true;
+    h.sys_hal.wifi_connected = true;
+    h.sys_hal.relay_needed   = false;
+    EXPECT_TRUE(json::parse(h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::BleGatt), st));
+    EXPECT_TRUE(st.getBool("relay_needed", rn) && !rn);
+
+    // Wi-Fi drops -> relay_needed becomes true automatically!
+    h.sys_hal.wifi_connected = false;
+    EXPECT_TRUE(json::parse(h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::BleGatt), st));
+    EXPECT_TRUE(st.getBool("relay_needed", rn) && rn);
+
+    // Wi-Fi back, but bridge unreachable -> relay_needed stays true!
+    h.sys_hal.wifi_connected = true;
+    h.sys_hal.relay_needed   = true;
+    EXPECT_TRUE(json::parse(h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::BleGatt), st));
+    EXPECT_TRUE(st.getBool("relay_needed", rn) && rn);
+}
+
 }  // namespace
 
 int main() {
@@ -1637,6 +1723,7 @@ int main() {
     runTest("ui_pc_offline_keeps_gemini_available", testIndependentAvailabilityGeminiReadyWhenPcOffline);
     runTest("pip_card_kinds_and_status_telemetry", testPipCardKindsAndStatusTelemetry);
     runTest("native_hardware_timer_lifecycle_and_post_speech_timeout", testNativeHardwareTimerLifecycleAndPostSpeechTimeout);
+    runTest("framed_ble_audio_selective_repeat_and_relay_needed", testFramedBleAudioSelectiveRepeatAndRelayNeeded);
 
     std::cout << "============================================================\n";
     std::cout << "Summary: " << g_tests_passed << "/" << g_tests_run << " passed, "

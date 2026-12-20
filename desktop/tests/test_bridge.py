@@ -1312,3 +1312,100 @@ def test_native_hardware_timer_headers_and_voice_cancel(
         "value": "Cleared",
         "subtitle": "No active timers",
     }
+
+
+def test_conversation_memory_per_mode_isolation_and_error_guard(
+    temp_queue_store: AntigravityQueueStore,
+    tmp_path: Path,
+) -> None:
+    # 1. Direct ConversationMemory isolation + error/cut-off turn guard
+    mem = ConversationMemory(max_turns=6, ttl_sec=300.0)
+    t = 2000.0
+    mem.add_turn("What is the weather tonight?", "58F and clear.", mode="gemini", now=t)
+    mem.add_turn("How many inches in a foot?", "12 inches.", mode="gemma", now=t + 1)
+    mem.add_turn("Refactor the firmware repo", "Sent to sidebar.", mode="antigravity", now=t + 2)
+
+    # Error / empty / cut-off turns must NEVER be stored
+    mem.add_turn("Could you", "I didn't catch that. Hold the button and try again.", mode="gemini", now=t + 3)
+    mem.add_turn("Broken query", "Ollama error", mode="gemma", ok=False, now=t + 4)
+    mem.add_turn("", "Non-empty", mode="gemma", now=t + 5)
+    mem.add_turn("Non-empty", "   ", mode="gemini", now=t + 6)
+
+    assert len(mem.get_gemini_contents(mode="gemini", now=t + 10)) == 2
+    assert len(mem.get_messages(mode="gemma", now=t + 10)) == 2
+    assert len(mem.get_messages(mode="antigravity", now=t + 10)) == 2
+    assert mem.summary(mode="gemini", now=t + 10) == {"turns": 1, "ttl_sec": 300}
+    assert mem.summary(mode="gemma", now=t + 10) == {"turns": 1, "ttl_sec": 300}
+    assert mem.summary(now=t + 10) == {"turns": 3, "ttl_sec": 300}
+
+    # Clearing one mode leaves other modes intact
+    mem.clear(mode="gemini")
+    assert mem.get_gemini_contents(mode="gemini", now=t + 10) == []
+    assert len(mem.get_messages(mode="gemma", now=t + 10)) == 2
+
+    # 2. End-to-end BackendExecutor: Gemini weather never bleeds into Local Gemma (and vice versa)
+    ollama_requests: list[dict[str, object]] = []
+    gemini_requests: list[dict[str, object]] = []
+    fail_next_ollama = {"flag": False}
+
+    def _dual_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        body = json.loads(request.content.decode("utf-8"))
+        if "generativelanguage.googleapis.com" in url:
+            gemini_requests.append(body)
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "Tonight in Austin is 58F and clear."}]}}]},
+            )
+        ollama_requests.append(body)
+        if fail_next_ollama["flag"]:
+            fail_next_ollama["flag"] = False
+            return httpx.Response(500, json={"error": "simulated crash"})
+        return httpx.Response(
+            200,
+            json={"model": "gemma4:12b", "message": {"role": "assistant", "content": "A potato is a root vegetable."}},
+        )
+
+    cfg_store = LocalConfigStore(path=tmp_path / "config.json")
+    cfg_store.save(gemini_api_key="test-isolation-key", home_city="Austin, TX")
+    executor = BackendExecutor(
+        queue_store=temp_queue_store,
+        router=SmartIntentRouter(),
+        dispatcher=AntigravityDispatcher(ls_address="", csrf_token="", agy_binary="", hermes_heartbeat_path=""),
+        config_store=cfg_store,
+        http_client=httpx.Client(transport=httpx.MockTransport(_dual_handler)),
+    )
+
+    # Turn 1 on Gemini (weather)
+    r_gem1 = executor.execute("What is the weather tonight?", preferred_mode="gemini")
+    assert r_gem1.ok is True
+
+    # Turn 2 on Local Gemma: MUST NOT see Gemini's weather turn!
+    r_loc1 = executor.execute("What is a potato?", preferred_mode="gemma")
+    assert r_loc1.ok is True
+    assert len(ollama_requests[0]["messages"]) == 2  # [system, user] only
+    assert not any("weather" in str(m.get("content", "")).lower() for m in ollama_requests[0]["messages"])
+
+    # Turn 3 on Local Gemma (same-mode follow-up): MUST see Turn 2's potato Q&A, still zero Gemini bleed
+    r_loc2 = executor.execute("Can you bake it?", preferred_mode="gemma")
+    assert r_loc2.ok is True
+    assert len(ollama_requests[1]["messages"]) == 4  # [system, user1, assistant1, user2]
+    assert ollama_requests[1]["messages"][1] == {"role": "user", "content": "What is a potato?"}
+    assert not any("weather" in str(m.get("content", "")).lower() for m in ollama_requests[1]["messages"])
+
+    # Turn 4 on Gemini (same-mode follow-up): MUST see Turn 1's weather Q&A, zero Local Gemma potato bleed!
+    r_gem2 = executor.execute("What about tomorrow?", preferred_mode="gemini")
+    assert r_gem2.ok is True
+    assert len(gemini_requests[1]["contents"]) == 3  # [user1, model1, user2]
+    assert gemini_requests[1]["contents"][0]["parts"][0]["text"] == "What is the weather tonight?"
+    assert not any("potato" in json.dumps(c).lower() for c in gemini_requests[1]["contents"])
+
+    # Turn 5 failed Gemma turn (HTTP 500) + empty prompt MUST NOT enter memory
+    fail_next_ollama["flag"] = True
+    r_fail = executor.execute("Trigger failure", preferred_mode="gemma")
+    assert r_fail.ok is False
+    r_empty = executor.execute("   ", preferred_mode="gemma")
+    assert r_empty.ok is False
+    gemma_msgs = executor.memory.get_messages(mode="gemma")
+    assert not any("Trigger failure" in m["content"] for m in gemma_msgs)
+    assert len(gemma_msgs) == 4  # Only Turn 2 & Turn 3 remain

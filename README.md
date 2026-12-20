@@ -12,7 +12,7 @@ I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$29
 
 - **Up to 5 minutes (300 seconds) of continuous push-and-hold voice recording:** Hold the side **`BOOT`** button and speak naturally for **up to 5 minutes straight** — audio is captured at `16 kHz` mono and compressed on the fly with **4-bit IMA-ADPCM** into 8 MB OPI PSRAM (~2.4 MB max) with a live `MM:SS` timer on the AMOLED display, then transcribed and answered with glanceable circular PiP cards.
 - **Fast, private local intelligence at home (`Local Gemma`):** Short everyday questions, voice timers, unit conversions, and private notes run 100% locally on your own desktop via **Ollama + `gemma4:12b`** at zero cloud cost.
-- **Full cloud intelligence anywhere (`Gemini AI Pro`):** Complex reasoning, live web search (**Google Search Grounding**), live weather cards, Google Workspace lookups (Calendar, Drive, Tasks, Gmail), and warm conversational speech powered by **`gemini-4-helium`** and Gemini Live's **`Ursa`** voice — with automatic **Direct Cloud fallback** so **Gemini AI Pro keeps working even when your home PC or Tailscale tunnel is offline**, and **Pixel 5G ↔ BLE 5.0 voice relay** so you don't even need Wi-Fi Hotspot or Bluetooth Tethering on the go.
+- **Full cloud intelligence anywhere (`Gemini AI Pro`):** Complex reasoning, live web search (**Google Search Grounding**), live weather cards, Google Workspace lookups (Calendar, Drive, Tasks, Gmail), and warm conversational speech powered by **`gemini-4-helium`** and Gemini Live's **`Ursa`** voice — with automatic **Direct Cloud fallback** so **Gemini AI Pro keeps working even when your home PC or Tailscale tunnel is offline**, and a **lossless framed Pixel 5G ↔ BLE 5.0 voice relay** (with automatic off-Wi-Fi activation and zero Wi-Fi Hotspot or Bluetooth Tethering needed on the go).
 - **Agentic workflow handoffs (`Antigravity`):** Multi-step coding, repository debugging, and research tasks queue safely into a persistent SQLite **Antigravity Harness** and dispatch straight to your desktop agent sidebar.
 - **Zero-soldering hardware in a custom 3D-printed capsule:** Built on the **Waveshare `ESP32-S3-Touch-AMOLED-1.75-B`** (466×466 round AMOLED, dual-mic ES7210, ES8311 speaker codec, AXP2101 PMU, 8 MB OPI PSRAM) housed in a custom parametric **Constellation Capsule** with tool-free snap-fit assembly and a dual-loop lanyard mount.
 
@@ -25,11 +25,11 @@ flowchart LR
     Charm["Lyra ESP32-S3 Charm<br/>1.75-inch AMOLED · Dual Mic · Speaker<br/>Up to 5-min Push-and-Hold Voice · BLE 5.0 · Wi-Fi"]
 
     subgraph Phone["On-the-Go Phone Companion"]
-        Pixel["Android Companion App<br/>BLE 5.0 Voice and Telemetry Relay<br/>Zero Hotspot or BT Tethering Needed"]
+        Pixel["Android Companion App<br/>Lossless Framed BLE 5.0 Relay · Auto On/Off<br/>Cellular-Direct 5G · Zero Hotspot or BT Tethering"]
     end
 
     subgraph HomePC["Home Linux PC"]
-        Bridge["lyra-bridge FastAPI and SQLite<br/>Smart Router · Spend Guard · 6-Turn Memory<br/>Timers · Google OAuth2 Connectors"]
+        Bridge["lyra-bridge FastAPI and SQLite<br/>Smart Router · Spend Guard · Per-Mode 6-Turn Memory<br/>Timers · Google OAuth2 Connectors"]
         Ollama["Local Ollama<br/>gemma4:12b"]
         AGY["Antigravity Harness<br/>Desktop Sidebar or CLI"]
         Funnel["Tailscale Funnel HTTPS<br/>256-bit X-Lyra-Token Auth"]
@@ -62,6 +62,8 @@ flowchart LR
   - **Local Gemma Cards (`kind="fact"` / `"gemma"`):** Concise factual replies (e.g., *"How many inches are in a foot?"*) render a crisp Mint-Teal **Local Gemma** highlight card (`12 inches` / `1 foot = 12 inches`).
   - **Gemini AI Pro Weather & Knowledge Cards (`kind="weather"` / `"gemini"`):** Live weather queries (e.g., *"What is the weather tonight?"*) use Google Search Grounding + your configured home city to extract a structured Sapphire-Violet **Weather** card (e.g., `Austin Weather` · `58F - Clear` · `Low 43F - Light south breeze`) right on the charm — working across Home LAN, Tailscale HTTPS, Android BLE 5.0 relay, and Direct Cloud fallback.
 - **Tap Center Screen / Quick-Tap `BOOT`:** Cycle brain modes (**Local Gemma** → **Gemini AI Pro** → **Antigravity**), wake from dormant sleep, dismiss an active PiP card (while keeping any running hardware timer ticking in the background), or silence a ringing **`TIMER DONE!`** chime.
+- **Lossless Framed BLE 5.0 Relay & Auto-Relay on 5G:** When you step off Wi-Fi (`wifi_connected: false` / `relay_needed: true`), the Android companion app automatically activates its 5G ↔ BLE 5.0 relay foreground service (`LyraBridgeService`), pushes live availability to the charm, streams voice uploads using **6-byte sequence-framed IMA-ADPCM chunks** with `CONNECTION_PRIORITY_HIGH` and **windowed selective-repeat ACKs** (zero dropped audio packets), bypasses RFC1918 LAN IPs directly to **Tailscale Funnel HTTPS** on cellular, and streams TTS replies back with reliable ACKed **`WRITE_TYPE_DEFAULT`** writes. Ten seconds after the charm rejoins Wi-Fi, auto-relay pauses cleanly to save phone battery (respecting manual overrides, with **"Auto-enable when Charm has no Wi-Fi"** enabled by default).
+- **Per-Mode Conversation Memory:** `lyra-bridge` maintains separate 6-turn short-term memory buffers per brain mode (`Local Gemma`, `Gemini AI Pro`, and `Antigravity`) so follow-up questions remember context within a mode without bleeding history when switching models.
 - **Hardware Power-Off:** Hold **`PWR`** (~6s) or click **`⏻ Shutdown`** in the Desktop/Android companion app for clean AXP2101 hardware shutdown overnight.
 
 ---

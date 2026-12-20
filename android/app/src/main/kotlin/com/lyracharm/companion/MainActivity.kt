@@ -22,6 +22,10 @@ import com.lyracharm.companion.ui.LyraViewModel
 
 class MainActivity : ComponentActivity() {
 
+    private val prefs by lazy {
+        applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+    }
+
     private val viewModel: LyraViewModel by viewModels {
         LyraViewModel.factory(
             transport = RealLyraBleTransport(
@@ -29,8 +33,14 @@ class MainActivity : ComponentActivity() {
                 logger = LyraLogger.shared
             ),
             logger = LyraLogger.shared,
-            bridgeFetcher = HttpBridgeStatusFetcher(),
-            enableBridgePolling = true
+            bridgeFetcher = HttpBridgeStatusFetcher(
+                isOnCellularOnly = { LyraBridgeService.isCellularOnly(applicationContext) }
+            ),
+            enableBridgePolling = true,
+            initialAutoRelayEnabled = prefs.getBoolean(KEY_AUTO_RELAY_ENABLED, true),
+            onAutoRelayEnabledChanged = { enabled ->
+                prefs.edit().putBoolean(KEY_AUTO_RELAY_ENABLED, enabled).apply()
+            }
         )
     }
 
@@ -97,5 +107,10 @@ class MainActivity : ComponentActivity() {
         if (missing.isNotEmpty()) {
             permissionLauncher.launch(missing.toTypedArray())
         }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "lyra_companion_prefs"
+        private const val KEY_AUTO_RELAY_ENABLED = "auto_relay_enabled"
     }
 }

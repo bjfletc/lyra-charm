@@ -843,6 +843,7 @@ fun OverviewPane(
     onDismissCard: () -> Unit,
     onRefreshBridgeStatus: () -> Unit = {},
     onUpdateBridgeUrl: (String) -> Unit = {},
+    onToggleAutoRelay: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val status = state.status
@@ -904,13 +905,19 @@ fun OverviewPane(
                                 color = LyraPalette.TextPrimary
                             )
                             Text(
-                                text = if (state.bridgeActive) {
-                                    "Bridging ${status.modeEnum.displayName} over BLE 5.0"
-                                } else {
-                                    "Automatic BLE 5.0 internet relay for your Lyra Charm"
+                                text = when {
+                                    state.bridgeActive && state.relayAutoActivated -> "Auto-active · Charm off Wi-Fi"
+                                    state.bridgeActive -> "Bridging ${status.modeEnum.displayName} over BLE 5.0"
+                                    state.manualRelayPauseInOfflineSession -> "Paused manually"
+                                    state.autoRelayEnabled -> "Standby · Auto-enables off Wi-Fi"
+                                    else -> "Standby · Manual BLE 5.0 internet relay"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = LyraPalette.TextSecondary
+                                color = if (state.bridgeActive && state.relayAutoActivated) {
+                                    LyraPalette.StatusSuccess
+                                } else {
+                                    LyraPalette.TextSecondary
+                                }
                             )
                         }
                     }
@@ -923,6 +930,38 @@ fun OverviewPane(
                             checkedTrackColor = LyraPalette.ModeGeminiPrimary
                         )
                     )
+                }
+
+                // Auto-enable when Charm has no Wi-Fi toggle row
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LyraPalette.BgDeep.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, LyraPalette.BorderSubtle.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Auto-enable when Charm has no Wi-Fi",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LyraPalette.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = state.autoRelayEnabled,
+                            onCheckedChange = onToggleAutoRelay,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = LyraPalette.TextPrimary,
+                                checkedTrackColor = LyraPalette.StatusSuccess
+                            )
+                        )
+                    }
                 }
 
                 // Live Pixel Bluetooth + Network / Tethering readiness pills

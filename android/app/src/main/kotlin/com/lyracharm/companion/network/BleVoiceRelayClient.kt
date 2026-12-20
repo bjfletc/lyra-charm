@@ -36,9 +36,13 @@ data class BleVoiceRelayResult(
 class BleVoiceRelayClient(
     private val fallbackUrl: String = BuildConfig.LYRA_TAILSCALE_BRIDGE_URL,
     private val authToken: String = BuildConfig.LYRA_BRIDGE_AUTH_TOKEN,
+    private val isOnCellularOnly: () -> Boolean = { false },
     private val logger: LyraLogger = LyraLogger.shared
 ) {
-    private fun candidateUrls(primaryUrl: String): List<String> {
+    internal fun candidateUrls(
+        primaryUrl: String,
+        cellularOnly: Boolean = isOnCellularOnly()
+    ): List<String> {
         val urls = mutableListOf<String>()
         val p = BridgeBackendsSnapshot.normalizeBaseUrl(primaryUrl)
         if (p.isNotBlank()) urls.add(p)
@@ -47,6 +51,12 @@ class BleVoiceRelayClient(
             val s = BridgeBackendsSnapshot.normalizeBaseUrl(fb)
             if (urls.none { it.equals(s, ignoreCase = true) }) {
                 urls.add(s)
+            }
+        }
+        if (cellularOnly) {
+            val nonLan = urls.filterNot { BridgeBackendsSnapshot.isPrivateLanUrl(it) }
+            if (nonLan.isNotEmpty()) {
+                return nonLan
             }
         }
         return urls

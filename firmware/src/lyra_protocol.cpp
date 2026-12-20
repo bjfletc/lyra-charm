@@ -454,6 +454,7 @@ std::string LyraProtocol::buildStatusJson() const {
         << "\"mic_ready\":" << (audio_.isMicReady() ? "true" : "false") << ","
         << "\"speaker_ready\":" << (audio_.isSpeakerReady() ? "true" : "false") << ","
         << "\"wifi_connected\":" << (wifi_connected ? "true" : "false") << ","
+        << "\"relay_needed\":" << ((!wifi_connected || sys_.isRelayNeeded()) ? "true" : "false") << ","
         << "\"active_ssid\":" << json::quote(active_ssid) << ","
         << "\"rssi\":" << rssi << ","
         << "\"saved_wifi_count\":" << wifi_.count() << ","

@@ -10,9 +10,14 @@ Native **Kotlin + Jetpack Compose (Material 3)** companion app for managing your
   - Coroutine-guarded scanning (`Mutex` + `isScanning` + `150 ms` pre-scan stop + automatic `250 ms` recovery on `SCAN_FAILED_ALREADY_STARTED`).
   - Unfiltered hardware scan with in-callback matching on `6E400001-B5A3-F393-E0A9-E50E24DCCA9E` or `"Lyra"` device name.
   - `MTU 512` negotiation + serialized `GattWriteQueue` (awaiting `onDescriptorWrite` and `onCharacteristicWrite`) + UTF-8-safe multi-chunk NDJSON reassembly (`<= 180 B` frames).
-- **Pixel 5G ↔ BLE 5.0 Voice & Availability Relay (Zero Hotspot / Zero BT Tethering):**
+- **Lossless Framed BLE 5.0 Voice & Availability Relay (Zero Hotspot / Zero BT Tethering):**
   - **Why both Bluetooth Tethering and Wi-Fi Hotspot stay OFF:** The ESP32-S3 only supports **BLE 5.0** (not Classic Bluetooth PAN), so Android's system Bluetooth Tethering cannot pass IP packets to it — and keeping a phone Wi-Fi Hotspot on drains battery fast.
-  - Instead, `LyraBridgeService` + `BleVoiceRelayClient` + `ImaAdpcmCodec` keep a low-power BLE 5.0 GATT connection alive directly to the charm: when the charm has no Wi-Fi on the go, it streams recorded 4-bit IMA-ADPCM voice turns to the Android app over BLE (`6E400004`), the Android app forwards `POST /voice` over **5G** to your **Tailscale Funnel HTTPS** bridge (with `X-Lyra-Token`), and streams the TTS reply & PiP card right back to the charm over BLE!
+  - **Lossless 6-Byte Framed Selective-Repeat Upload & ACKed Download:** When a voice turn starts over BLE (`6E400004`), the app switches the link to **`CONNECTION_PRIORITY_HIGH`** and receives **6-byte little-endian sequence-framed IMA-ADPCM chunks** (`[req_id, seq, len]`, `<= 440 B`) reassembled by `BleFramedAudioReassembler`. Every 6-chunk window (`voice_win`) returns an `audio_ack` (`next_seq` + any `missing` sequence numbers for selective retransmission — guaranteeing **zero dropped audio packets** on 5G upload!). Reply audio streams back to the charm using reliable ACKed **`WRITE_TYPE_DEFAULT`** GATT writes alongside `X-Lyra-Card-*` PiP cards and `X-Lyra-Timer-*` native timer triggers.
+  - **Cellular-Direct Tailscale Funnel Routing:** When the phone is on **5G cellular without Wi-Fi**, `BleVoiceRelayClient` and `BridgeStatusClient` automatically skip RFC1918 private LAN IPs (`192.168.*`, `10.*`, `172.16–31.*`, `127.*`) and connect directly to **Tailscale Funnel HTTPS** (`X-Lyra-Token`) with zero wasted LAN timeout delay.
+- **Automatic 5G ↔ BLE Relay Toggle:**
+  - Enabled by default (**"Auto-enable when Charm has no Wi-Fi"** in the Pixel 5G ↔ BLE Relay card, persisted in `SharedPreferences`).
+  - Whenever the connected Charm reports `wifi_connected: false` or `relay_needed: true`, `LyraViewModel` automatically starts the `LyraBridgeService` foreground relay and immediately pushes live availability to the Charm.
+  - When the Charm rejoins Wi-Fi (`wifi_connected: true` and `relay_needed: false`), auto-relay debounces **10 seconds** and pauses automatically to save phone battery. Manual ON/OFF overrides are always respected for the current offline session.
 - **Direct Gemini Cloud Readiness When Your PC Is Offline:**
   - Polls your LAN bridge first (`http://192.168.1.100:8765/backends`), then automatically fails over to Tailscale Funnel (`https://your-machine.your-tailnet.ts.net/backends`).
   - If **both** LAN and Tailscale are unreachable (e.g. your PC is powered off), the app grays out `Local Gemma`, `Antigravity`, and `Local Neural Voice` as **`Unavailable`** while running a lightweight 0-token probe against `gemini-4-helium` — keeping **`Gemini AI Pro`**, **`Ursa`**, and **`Aoede`** active (`Direct Cloud · Arch PC offline`) whenever your API key & internet are live!
@@ -86,8 +91,8 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
 Runs the full JVM JUnit suite covering:
-- `AndroidBleHelpersTest` — Duplicate `connect()` scan guard, `SCAN_FAILED_ALREADY_STARTED` 250 ms single retry, unfiltered device matching, `<= 180 B` multi-chunk NDJSON + UTF-8 reassembly, and sequential `GattWriteQueue` ordering.
-- `BridgeStatusClientTest` — 6-tier `/backends` availability & budget parsing, LAN → Tailscale → Direct Gemini Cloud failover (`READY` / `CREDITS_OR_QUOTA` / `OFFLINE`), and URL normalization.
+- `AndroidBleHelpersTest` — Duplicate `connect()` scan guard, `SCAN_FAILED_ALREADY_STARTED` 250 ms single retry, unfiltered device matching, `<= 180 B` multi-chunk NDJSON + UTF-8 reassembly, sequential `GattWriteQueue` ordering, and `BleFramedAudioReassembler` (out-of-order, selective-repeat missing chunks, wrong `req_id`, truncation rejection).
+- `BridgeStatusClientTest` — 6-tier `/backends` availability & budget parsing, LAN → Tailscale → Direct Gemini Cloud failover (`READY` / `CREDITS_OR_QUOTA` / `OFFLINE`), cellular-direct Tailscale URL selection (skipping RFC1918 LAN IPs on 5G), and URL normalization.
 - `ImaAdpcmCodecTest` — 4-bit IMA-ADPCM PCM16 encode/decode wire parity with ESP32-S3 firmware.
-- `LyraProtocolTest` — GATT UUIDs, command encoding (including `shutdown`), and telemetry decoding.
-- `LyraViewModelTest` & `MockLyraBleTransportTest` — ViewModel state flows, Real-BLE defaults, Wi-Fi sync, settings, reboot, and shutdown lifecycle.
+- `LyraProtocolTest` — GATT UUIDs, command encoding (including `shutdown`, `voice_ack`, `audio_ack`, `voice_win`), and telemetry decoding (including `relay_needed`).
+- `LyraViewModelTest` & `MockLyraBleTransportTest` — ViewModel state flows, automatic 5G ↔ BLE relay enable / 10s Wi-Fi debounce pause / manual override, Real-BLE defaults, Wi-Fi sync, settings, reboot, and shutdown lifecycle.
