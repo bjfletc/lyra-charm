@@ -1,0 +1,42 @@
+{
+  "name": "Cosmic Lyra",
+  "version": "1.0.0",
+  "palette": {
+    "bg_deep": "#090B14",
+    "bg_surface": "#111526",
+    "bg_card": "#171C33",
+    "bg_card_elevated": "#1F2644",
+    "border_subtle": "#2A3256",
+    "border_focus": "#6366F1",
+    "text_primary": "#F4F6FF",
+    "text_secondary": "#A5B0D6",
+    "text_muted": "#6E79A3",
+    "lyra_lavender": "#C4B5FD",
+    "lyra_gold": "#FDE047",
+    "mode_gemma_primary": "#10B981",
+    "mode_gemma_secondary": "#2DD4BF",
+    "mode_gemini_primary": "#4285F4",
+    "mode_gemini_secondary": "#A855F7",
+    "mode_antigravity_primary": "#F59E0B",
+    "mode_antigravity_secondary": "#EC4899",
+    "status_success": "#22C55E",
+    "status_warning": "#F59E0B",
+    "status_danger": "#EF4444"
+  },
+  "radii": {
+    "card": 18,
+    "button": 12,
+    "pill": 999,
+    "input": 12
+  },
+  "spacing": {
+    "xs": 6,
+    "sm": 10,
+    "md": 16,
+    "lg": 22
+  },
+  "typography": {
+    "display": "Inter, Segoe UI, Roboto, sans-serif",
+    "mono": "JetBrains Mono, Fira Code, monospace"
+  }
+}

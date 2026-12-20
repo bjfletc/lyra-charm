@@ -1,0 +1,14 @@
+# Copy this file to `android/local.properties` (gitignored) before building with Gradle.
+
+# Local Android SDK location
+sdk.dir=/path/to/Android/Sdk
+
+# Local Desktop Bridge LAN URL (your PC running lyra-bridge.service on port 8765)
+lyra.lanBridgeUrl=http://192.168.1.100:8765
+
+# Optional Tailscale Funnel HTTPS URL + 256-bit X-Lyra-Token for away-from-home 5G relay
+lyra.tailscaleBridgeUrl=https://your-machine.your-tailnet.ts.net
+lyra.bridgeAuthToken=replace-with-64-char-hex-token
+
+# Optional Direct Gemini API key (keeps Gemini AI Pro ready even when your PC is offline)
+lyra.geminiApiKey=

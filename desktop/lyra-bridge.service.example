@@ -1,0 +1,16 @@
+[Unit]
+Description=Lyra Charm AI Bridge (Local Gemma 4, Gemini 4 Helium, Antigravity & Tailscale Funnel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/lyra-charm/desktop
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/lyra-charm/desktop/.venv/bin/python -m lyra_desktop --bridge-only --host 0.0.0.0 --port 8765
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

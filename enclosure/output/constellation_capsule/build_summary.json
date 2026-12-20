@@ -1,0 +1,40 @@
+{
+  "design": "Option 2 \u2014 Constellation Capsule (Tool-Free 6-Point Hinge + Snap-Fit)",
+  "recommended_color": "Matte Black (MJF PA12-HP Nylon Black or SLA Imagine Black Resin)",
+  "front_shell": {
+    "size_mm": [
+      58.0,
+      89.85,
+      14.5
+    ],
+    "z_range_mm": [
+      -0.0,
+      14.5
+    ],
+    "volume_cm3": 14.34,
+    "is_valid": true
+  },
+  "back_shell": {
+    "size_mm": [
+      58.0,
+      86.0,
+      11.9
+    ],
+    "z_range_mm": [
+      9.5,
+      21.4
+    ],
+    "volume_cm3": 14.07,
+    "is_valid": true
+  },
+  "total_volume_cm3": 28.41,
+  "qr": {
+    "url": "https://github.com/bjfletc",
+    "modules": 25,
+    "module_mm": 1.04,
+    "qr_size_mm": 26.0,
+    "recess_depth_mm": 0.85,
+    "white_fill_png": "qr_bjfletc_white_fill_preview.png",
+    "standard_png": "qr_bjfletc_standard.png"
+  }
+}

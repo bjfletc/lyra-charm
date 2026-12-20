@@ -1,0 +1,9 @@
+{
+  "gemini_api_key": "YOUR_GOOGLE_AI_STUDIO_API_KEY",
+  "ollama_model": "gemma4:12b",
+  "gemini_model": "gemini-4-helium",
+  "home_city": "Austin, TX",
+  "monthly_spend_cap_usd": 20.0,
+  "bridge_auth_token": "generate-a-64-char-hex-token",
+  "tailscale_bridge_url": "https://your-machine.your-tailnet.ts.net"
+}

@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "device_name": "Lyra-Charm",
+  "firmware_default_version": "0.1.0-lyra",
+  "hardware_target": "Waveshare ESP32-S3-Touch-AMOLED-1.75-B",
+  "ble": {
+    "service_uuid": "6E400001-B5A3-F393-E0A9-E50E24DCCA9E",
+    "cmd_write_uuid": "6E400002-B5A3-F393-E0A9-E50E24DCCA9E",
+    "telemetry_notify_uuid": "6E400003-B5A3-F393-E0A9-E50E24DCCA9E",
+    "audio_stream_uuid": "6E400004-B5A3-F393-E0A9-E50E24DCCA9E",
+    "cccd_uuid": "00002902-0000-1000-8000-00805F9B34FB"
+  },
+  "usb_serial": {
+    "baud_rate": 115200,
+    "framing": "newline-delimited-json",
+    "port_glob_linux": "/dev/ttyACM*"
+  },
+  "defaults": {
+    "active_mode": "gemini",
+    "sleep_timeout_sec": 150,
+    "card_timeout_sec": 8,
+    "brightness_pct": 85,
+    "font_style": "rounded",
+    "max_wifi_networks": 8
+  },
+  "modes": ["gemma", "gemini", "antigravity"],
+  "font_styles": ["rounded", "geometric", "mono", "editorial"],
+  "commands": {
+    "get_status": { "request": { "cmd": "get_status" }, "response_type": "status" },
+    "set_mode": { "request": { "cmd": "set_mode", "mode": "gemma|gemini|antigravity" }, "response_type": "ack" },
+    "show_card": { "request": { "cmd": "show_card", "card_type": "inches|weather_moon|constellation|text", "title": "string", "headline": "string", "subtitle": "string" }, "response_type": "ack" },
+    "dismiss_card": { "request": { "cmd": "dismiss_card" }, "response_type": "ack" },
+    "wifi_list": { "request": { "cmd": "wifi_list" }, "response_type": "wifi_list" },
+    "wifi_add": { "request": { "cmd": "wifi_add", "ssid": "string", "password": "string" }, "response_type": "ack" },
+    "wifi_remove": { "request": { "cmd": "wifi_remove", "ssid": "string" }, "response_type": "ack" },
+    "set_settings": {
+      "request": {
+        "cmd": "set_settings",
+        "sleep_timeout_sec": 150,
+        "card_timeout_sec": 8,
+        "brightness_pct": 85,
+        "font_style": "rounded",
+        "color_gemma": "#10B981",
+        "color_gemini": "#4285F4",
+        "color_antigravity": "#F59E0B"
+      },
+      "response_type": "ack"
+    },
+    "wake": { "request": { "cmd": "wake" }, "response_type": "ack" },
+    "sleep": { "request": { "cmd": "sleep" }, "response_type": "ack" },
+    "reboot": { "request": { "cmd": "reboot", "reason": "user_requested" }, "response_type": "ack" },
+    "shutdown": { "request": { "cmd": "shutdown", "reason": "user_requested" }, "response_type": "ack" }
+  },
+  "telemetry_status_fields": {
+    "type": "status",
+    "device_name": "Lyra-Charm",
+    "firmware_version": "0.1.0-lyra",
+    "battery_pct": 94,
+    "charging": false,
+    "voltage_mv": 4120,
+    "active_mode": "gemini",
+    "sleeping": false,
+    "idle_sec": 0,
+    "sleep_timeout_sec": 150,
+    "card_timeout_sec": 8,
+    "brightness_pct": 85,
+    "font_style": "rounded",
+    "mic_ready": true,
+    "speaker_ready": true,
+    "wifi_connected": true,
+    "active_ssid": "Home-5G",
+    "rssi": -54,
+    "saved_wifi_count": 2,
+    "colors": {
+      "gemma": "#10B981",
+      "gemini": "#4285F4",
+      "antigravity": "#F59E0B"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+# Secrets & Local Credentials (NEVER commit!)
+.env
+.env.*
+*.pem
+*.key
+*token*.json
+*credentials*.json
+desktop/config.json
+
+# Python / Desktop
+desktop/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+desktop/logs/*.log
+desktop/data/*.db
+
+# Enclosure CAD
+enclosure/.venv/
+enclosure/__pycache__/
+enclosure/.pytest_cache/
+
+# Firmware / PlatformIO / ESP-IDF
+firmware/.pio/
+firmware/build/
+firmware/test_runner
+firmware/include/lyra_local_secrets.hpp
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+*.apk
+
+# OS / Misc
+.DS_Store
+*.swp
+*.egg-info/
+firmware/.venv/

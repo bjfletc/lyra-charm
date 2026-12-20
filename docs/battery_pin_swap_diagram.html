@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lyra Charm — Battery MX1.25 Polarity Fix Diagram</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #090b14;
+      --foreground: #f4f6ff;
+      --card: #171c33;
+      --border: #2a3256;
+      --muted-foreground: #a5b0d6;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen m-0 p-4 sm:p-6">
+  <div class="max-w-4xl mx-auto space-y-5">
+    <!-- Header -->
+    <div class="pb-3 border-b border-[var(--border)]">
+      <div class="inline-flex items-center gap-2 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30 mb-2">
+        ⚡ ZERO-SOLDERING SAFETY FIX · 30 SECONDS
+      </div>
+      <h1 class="text-xl font-bold tracking-tight">How to Swap the EEMB Battery Plug Pins (MX1.25 2-Pin)</h1>
+      <p class="text-xs text-[var(--muted-foreground)] mt-1">
+        Matches the Waveshare <strong>ESP32-S3-Touch-AMOLED-1.75</strong> PCB pinout: <strong>+ (RED) on the LEFT</strong>, <strong>− (BLACK) on the RIGHT</strong> when looking at the back of the board with <code>SPK</code> left and <code>BAT</code> right.
+      </p>
+    </div>
+
+    <!-- Before vs After Comparison -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- BEFORE -->
+      <div class="bg-[var(--card)] border border-red-500/40 rounded-2xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-bold text-red-400">❌ BEFORE (Reversed Stock Plug!)</span>
+          <span class="text-xs font-mono text-red-400">DO NOT POWER ON</span>
+        </div>
+        <svg viewBox="0 0 360 190" class="w-full h-auto rounded-xl bg-[#0d111d] border border-[var(--border)]">
+          <!-- Board edge arc -->
+          <path d="M 30 70 Q 180 5 330 70 L 330 185 L 30 185 Z" fill="#182033" stroke="#334155" stroke-width="2"/>
+          <!-- Brass center screw -->
+          <circle cx="180" cy="46" r="14" fill="#b48a3e" stroke="#facc15" stroke-width="2"/>
+          <circle cx="180" cy="46" r="5" fill="#422006"/>
+          <text x="180" y="75" fill="#94a3b8" font-size="11" text-anchor="middle" font-family="monospace">TOP SCREW</text>
+
+          <!-- SPK Socket (Left) -->
+          <rect x="64" y="48" width="66" height="36" rx="5" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+          <text x="80" y="42" fill="#22c55e" font-size="15" font-weight="bold" text-anchor="middle">+</text>
+          <text x="114" y="42" fill="#94a3b8" font-size="16" font-weight="bold" text-anchor="middle">−</text>
+          <text x="97" y="102" fill="#cbd5e1" font-size="13" font-weight="bold" text-anchor="middle" font-family="monospace">SPK (OK)</text>
+          <!-- SPK wires -->
+          <path d="M 82 72 L 82 145" stroke="#ef4444" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 112 72 L 112 145" stroke="#475569" stroke-width="6" stroke-linecap="round"/>
+          <text x="82" y="164" fill="#fca5a5" font-size="11" text-anchor="middle" font-weight="bold">RED</text>
+          <text x="112" y="164" fill="#94a3b8" font-size="11" text-anchor="middle" font-weight="bold">BLK</text>
+
+          <!-- BAT Socket (Right) -->
+          <rect x="230" y="48" width="66" height="36" rx="5" fill="#e2e8f0" stroke="#ef4444" stroke-width="2.5"/>
+          <text x="246" y="42" fill="#ef4444" font-size="15" font-weight="bold" text-anchor="middle">+</text>
+          <text x="280" y="42" fill="#94a3b8" font-size="16" font-weight="bold" text-anchor="middle">−</text>
+          <text x="263" y="102" fill="#f87171" font-size="13" font-weight="bold" text-anchor="middle" font-family="monospace">BAT (WRONG!)</text>
+          <!-- Reversed BAT wires -->
+          <path d="M 248 72 L 248 145" stroke="#475569" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 278 72 L 278 145" stroke="#ef4444" stroke-width="6" stroke-linecap="round"/>
+          <text x="248" y="164" fill="#94a3b8" font-size="11" text-anchor="middle" font-weight="bold">BLK</text>
+          <text x="278" y="164" fill="#fca5a5" font-size="11" text-anchor="middle" font-weight="bold">RED</text>
+          <!-- Warning X -->
+          <text x="263" y="132" fill="#ef4444" font-size="12" font-weight="bold" text-anchor="middle">MISMATCH!</text>
+        </svg>
+      </div>
+
+      <!-- AFTER -->
+      <div class="bg-[var(--card)] border border-emerald-500/40 rounded-2xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-bold text-emerald-400">✅ AFTER (Fixed — Safe!)</span>
+          <span class="text-xs font-mono text-emerald-400">READY TO PLUG IN</span>
+        </div>
+        <svg viewBox="0 0 360 190" class="w-full h-auto rounded-xl bg-[#0d111d] border border-[var(--border)]">
+          <path d="M 30 70 Q 180 5 330 70 L 330 185 L 30 185 Z" fill="#182033" stroke="#334155" stroke-width="2"/>
+          <circle cx="180" cy="46" r="14" fill="#b48a3e" stroke="#facc15" stroke-width="2"/>
+          <circle cx="180" cy="46" r="5" fill="#422006"/>
+          <text x="180" y="75" fill="#94a3b8" font-size="11" text-anchor="middle" font-family="monospace">TOP SCREW</text>
+
+          <!-- SPK Socket -->
+          <rect x="64" y="48" width="66" height="36" rx="5" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+          <text x="80" y="42" fill="#22c55e" font-size="15" font-weight="bold" text-anchor="middle">+</text>
+          <text x="114" y="42" fill="#94a3b8" font-size="16" font-weight="bold" text-anchor="middle">−</text>
+          <text x="97" y="102" fill="#cbd5e1" font-size="13" font-weight="bold" text-anchor="middle" font-family="monospace">SPK (OK)</text>
+          <path d="M 82 72 L 82 145" stroke="#ef4444" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 112 72 L 112 145" stroke="#475569" stroke-width="6" stroke-linecap="round"/>
+          <text x="82" y="164" fill="#fca5a5" font-size="11" text-anchor="middle" font-weight="bold">RED</text>
+          <text x="112" y="164" fill="#94a3b8" font-size="11" text-anchor="middle" font-weight="bold">BLK</text>
+
+          <!-- BAT Socket Fixed -->
+          <rect x="230" y="48" width="66" height="36" rx="5" fill="#e2e8f0" stroke="#22c55e" stroke-width="2.5"/>
+          <text x="246" y="42" fill="#22c55e" font-size="15" font-weight="bold" text-anchor="middle">+</text>
+          <text x="280" y="42" fill="#94a3b8" font-size="16" font-weight="bold" text-anchor="middle">−</text>
+          <text x="263" y="102" fill="#4ade80" font-size="13" font-weight="bold" text-anchor="middle" font-family="monospace">BAT (MATCH!)</text>
+          <!-- Correct BAT wires -->
+          <path d="M 248 72 L 248 145" stroke="#ef4444" stroke-width="6" stroke-linecap="round"/>
+          <path d="M 278 72 L 278 145" stroke="#475569" stroke-width="6" stroke-linecap="round"/>
+          <text x="248" y="164" fill="#fca5a5" font-size="11" text-anchor="middle" font-weight="bold">RED (+)</text>
+          <text x="278" y="164" fill="#94a3b8" font-size="11" text-anchor="middle" font-weight="bold">BLK (−)</text>
+          <text x="263" y="132" fill="#4ade80" font-size="12" font-weight="bold" text-anchor="middle">IDENTICAL TO SPK</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Step-by-Step Close-Up Diagram -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 space-y-4">
+      <h2 class="text-base font-bold">Step-by-Step: Re-Pinning the White MX1.25 Connector</h2>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+
+        <!-- STEP 1 -->
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+          <div class="font-bold text-blue-400">Step 1 — Find the 2 Plastic Tabs</div>
+          <svg viewBox="0 0 240 165" class="w-full h-auto rounded-lg bg-[#0d111d]">
+            <rect x="60" y="24" width="120" height="72" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+            <rect x="78" y="42" width="28" height="38" rx="3" fill="#94a3b8"/>
+            <rect x="134" y="42" width="28" height="38" rx="3" fill="#94a3b8"/>
+            <rect x="82" y="34" width="20" height="22" rx="2" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>
+            <rect x="138" y="34" width="20" height="22" rx="2" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>
+            <path d="M 92 96 L 92 152" stroke="#475569" stroke-width="8" stroke-linecap="round"/>
+            <path d="M 148 96 L 148 152" stroke="#ef4444" stroke-width="8" stroke-linecap="round"/>
+            <line x1="20" y1="22" x2="84" y2="44" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+            <polygon points="86,45 77,46 81,38" fill="#38bdf8"/>
+            <text x="120" y="16" fill="#fde047" font-size="11" font-weight="bold" text-anchor="middle">2 TINY LOCK TABS</text>
+            <text x="45" y="135" fill="#94a3b8" font-size="11" text-anchor="middle">BLK</text>
+            <text x="195" y="135" fill="#fca5a5" font-size="11" text-anchor="middle">RED</text>
+          </svg>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            Unplug the battery from the board first. Flip the white plug to the side showing the two tiny white rectangular <strong>locking tabs</strong> (highlighted yellow above) holding the silver metal pins.
+          </p>
+        </div>
+
+        <!-- STEP 2 -->
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+          <div class="font-bold text-amber-400">Step 2 — Gently Lift Tab &amp; Slide Out</div>
+          <svg viewBox="0 0 240 165" class="w-full h-auto rounded-lg bg-[#0d111d]">
+            <rect x="42" y="40" width="110" height="58" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+            <path d="M 68 40 L 106 24 L 112 32 L 74 44 Z" fill="#fde047" stroke="#ca8a04" stroke-width="1.5"/>
+            <line x1="12" y1="16" x2="90" y2="33" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+            <text x="58" y="16" fill="#38bdf8" font-size="10" font-weight="bold">LIFT ~1mm</text>
+            <rect x="118" y="58" width="52" height="22" rx="3" fill="#cbd5e1" stroke="#64748b" stroke-width="1.5"/>
+            <path d="M 170 69 L 222 69" stroke="#ef4444" stroke-width="8" stroke-linecap="round"/>
+            <line x1="165" y1="114" x2="215" y2="114" stroke="#4ade80" stroke-width="3"/>
+            <polygon points="222,114 211,108 211,120" fill="#4ade80"/>
+            <text x="190" y="134" fill="#4ade80" font-size="11" font-weight="bold" text-anchor="middle">SLIDE OUT</text>
+            <text x="120" y="154" fill="#f87171" font-size="10" font-weight="bold" text-anchor="middle">⚠ Don't let Red &amp; Black tips touch!</text>
+          </svg>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            Use a sewing needle, safety pin, or sharp tweezers to lift a tab <strong>just ~1 mm</strong> (don't bend it back far) while gently pulling that wire straight out the back. Repeat for the other wire.
+          </p>
+        </div>
+
+        <!-- STEP 3 -->
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] space-y-2">
+          <div class="font-bold text-emerald-400">Step 3 — Swap Wires &amp; Click In</div>
+          <svg viewBox="0 0 240 165" class="w-full h-auto rounded-lg bg-[#0d111d]">
+            <rect x="60" y="24" width="120" height="72" rx="8" fill="#f1f5f9" stroke="#22c55e" stroke-width="2.5"/>
+            <rect x="78" y="42" width="28" height="38" rx="3" fill="#94a3b8"/>
+            <rect x="134" y="42" width="28" height="38" rx="3" fill="#94a3b8"/>
+            <rect x="82" y="34" width="20" height="22" rx="2" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+            <rect x="138" y="34" width="20" height="22" rx="2" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+            <path d="M 92 96 L 92 152" stroke="#ef4444" stroke-width="8" stroke-linecap="round"/>
+            <path d="M 148 96 L 148 152" stroke="#475569" stroke-width="8" stroke-linecap="round"/>
+            <text x="92" y="18" fill="#4ade80" font-size="12" font-weight="bold" text-anchor="middle">RED (+)</text>
+            <text x="148" y="18" fill="#cbd5e1" font-size="12" font-weight="bold" text-anchor="middle">BLK (−)</text>
+            <text x="120" y="136" fill="#4ade80" font-size="11" font-weight="bold" text-anchor="middle">CLICK! ✔</text>
+          </svg>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            Slide <strong>RED</strong> into the <strong>LEFT</strong> slot and <strong>BLACK</strong> into the <strong>RIGHT</strong> slot (same flat/tab side facing you) until they click. Give a light tug to confirm they're locked!
+          </p>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- Final Visual Double Check -->
+    <div class="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <strong class="text-emerald-400">Final 2-Second Rule Before Plugging In:</strong> Hold the board upright with <code>SPK</code> on the left and <code>BAT</code> on the right. Both plugs should read <strong>RED-left, BLACK-right</strong>!
+      </div>
+    </div>
+  </div>
+</body>
+</html>
