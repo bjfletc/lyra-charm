@@ -14,10 +14,10 @@ Native **Kotlin + Jetpack Compose (Material 3)** companion app for managing your
   - **Why both Bluetooth Tethering and Wi-Fi Hotspot stay OFF:** The ESP32-S3 only supports **BLE 5.0** (not Classic Bluetooth PAN), so Android's system Bluetooth Tethering cannot pass IP packets to it — and keeping a phone Wi-Fi Hotspot on drains battery fast.
   - **Lossless 6-Byte Framed Selective-Repeat Upload & ACKed Download:** When a voice turn starts over BLE (`6E400004`), the app switches the link to **`CONNECTION_PRIORITY_HIGH`** and receives **6-byte little-endian sequence-framed IMA-ADPCM chunks** (`[req_id, seq, len]`, `<= 440 B`) reassembled by `BleFramedAudioReassembler`. Every 6-chunk window (`voice_win`) returns an `audio_ack` (`next_seq` + any `missing` sequence numbers for selective retransmission — guaranteeing **zero dropped audio packets** on 5G upload!). Reply audio streams back to the charm using reliable ACKed **`WRITE_TYPE_DEFAULT`** GATT writes alongside `X-Lyra-Card-*` PiP cards and `X-Lyra-Timer-*` native timer triggers.
   - **Cellular-Direct Tailscale Funnel Routing:** When the phone is on **5G cellular without Wi-Fi**, `BleVoiceRelayClient` and `BridgeStatusClient` automatically skip RFC1918 private LAN IPs (`192.168.*`, `10.*`, `172.16–31.*`, `127.*`) and connect directly to **Tailscale Funnel HTTPS** (`X-Lyra-Token`) with zero wasted LAN timeout delay.
-- **Automatic 5G ↔ BLE Relay Toggle:**
-  - Enabled by default (**"Auto-enable when Charm has no Wi-Fi"** in the Pixel 5G ↔ BLE Relay card, persisted in `SharedPreferences`).
-  - Whenever the connected Charm reports `wifi_connected: false` or `relay_needed: true`, `LyraViewModel` automatically starts the `LyraBridgeService` foreground relay and immediately pushes live availability to the Charm.
-  - When the Charm rejoins Wi-Fi (`wifi_connected: true` and `relay_needed: false`), auto-relay debounces **10 seconds** and pauses automatically to save phone battery. Manual ON/OFF overrides are always respected for the current offline session.
+- **Locked-Screen Background Operation & Battery Exemption:**
+  - **Process-Wide `LyraRelayRuntime` + `LyraBridgeService` (`FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE`):** The shared BLE 5.0 GATT connection and 15-second bridge availability poller live at the `LyraApplication` process level — locking your phone, switching apps, or closing `MainActivity` never drops the Charm. The low-priority ongoing notification stays silent in **`Lyra Charm Connected · Standby`** on home Wi-Fi and flips automatically to **`Lyra 5G ↔ BLE Relay Active`** the moment the Charm steps off Wi-Fi (`wifi_connected: false` / `relay_needed: true`), then pauses 10 seconds after rejoining Wi-Fi (manual ON/OFF overrides are always respected, with **"Auto-enable when Charm has no Wi-Fi"** enabled by default).
+  - **Bounded Partial `WakeLock`:** Acquired only for the duration of an active voice turn (~5–15s, hard 65s safety ceiling) and released immediately after `VoiceReplyEnd` so Android Doze never suspends BLE framing or 5G HTTPS mid-turn while minimizing idle battery draw.
+  - **One-Tap Unrestricted Battery / Doze Exemption:** The **Pixel 5G ↔ BLE Relay** card displays a live **`Background · Unrestricted`** (green) or clickable **`Background · Tap to Exempt Doze`** (amber) pill so you can grant *Unrestricted* battery usage in one tap and prevent Android Doze from throttling background 5G relay during prolonged screen-off periods.
 - **Direct Gemini Cloud Readiness When Your PC Is Offline:**
   - Polls your LAN bridge first (`http://192.168.1.100:8765/backends`), then automatically fails over to Tailscale Funnel (`https://your-machine.your-tailnet.ts.net/backends`).
   - If **both** LAN and Tailscale are unreachable (e.g. your PC is powered off), the app grays out `Local Gemma`, `Antigravity`, and `Local Neural Voice` as **`Unavailable`** while running a lightweight 0-token probe against `gemini-4-helium` — keeping **`Gemini AI Pro`**, **`Ursa`**, and **`Aoede`** active (`Direct Cloud · Arch PC offline`) whenever your API key & internet are live!
@@ -68,14 +68,15 @@ export PATH="$JAVA_HOME/bin:$PATH"
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Launch **Lyra Charm Manager** on your phone and grant **Nearby Devices** (`BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`) and **Notifications** (`POST_NOTIFICATIONS`) when prompted. The app will automatically discover and connect to `Lyra-Charm` over BLE 5.0.
+Launch **Lyra Charm Manager** on your phone, grant **Nearby Devices** (`BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`) and **Notifications** (`POST_NOTIFICATIONS`), and tap **Background · Tap to Exempt Doze** in the Relay card (setting Battery Usage to **Unrestricted**) so the app stays connected seamlessly with your phone locked in your pocket.
 
-*(You can also grant permissions directly via ADB during development:)*
+*(You can also grant permissions and Doze battery exemption directly via ADB during development:)*
 
 ```bash
 adb shell pm grant com.lyracharm.companion android.permission.BLUETOOTH_SCAN
 adb shell pm grant com.lyracharm.companion android.permission.BLUETOOTH_CONNECT
 adb shell pm grant com.lyracharm.companion android.permission.POST_NOTIFICATIONS
+adb shell dumpsys deviceidle whitelist +com.lyracharm.companion
 ```
 
 ---

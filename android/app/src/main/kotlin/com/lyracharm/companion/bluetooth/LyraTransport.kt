@@ -17,6 +17,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.lyracharm.companion.logging.LyraLogger
 import com.lyracharm.companion.network.BleVoiceRelayClient
@@ -852,6 +853,9 @@ class AndroidBleTransport(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? get() = bluetoothManager?.adapter
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    private val wakeLockGuard = Any()
+    private var voiceWakeLock: PowerManager.WakeLock? = null
 
     private val lifecycleMutex = Mutex()
     private val scanController = BleScanController()
@@ -974,6 +978,7 @@ class AndroidBleTransport(
                     audioCharacteristic = null
                     voiceRelayJob?.cancel()
                     priorityRestoreJob?.cancel()
+                    releaseVoiceWakeLock()
                     synchronized(voiceRxLock) {
                         activeVoiceReq = null
                         activeVoiceReassembler = null
@@ -1185,6 +1190,9 @@ class AndroidBleTransport(
         scanJob?.cancel()
         reconnectJob?.cancel()
         serviceSetupJob?.cancel()
+        voiceRelayJob?.cancel()
+        priorityRestoreJob?.cancel()
+        releaseVoiceWakeLock()
         scanController.stopLocked(::stopScan)
         gattWriteQueue.cancelAll()
         notifyReassembler.clear()
@@ -1322,6 +1330,7 @@ class AndroidBleTransport(
         serviceSetupJob?.cancel()
         voiceRelayJob?.cancel()
         priorityRestoreJob?.cancel()
+        releaseVoiceWakeLock()
         scanController.stopImmediate(::stopScan)
         gattWriteQueue.cancelAll()
         notifyReassembler.clear()
@@ -1456,6 +1465,38 @@ class AndroidBleTransport(
     }
 
     @SuppressLint("MissingPermission")
+    private fun acquireVoiceWakeLock() {
+        synchronized(wakeLockGuard) {
+            val pm = powerManager ?: return
+            val wl = voiceWakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                VOICE_WAKELOCK_TAG
+            ).apply {
+                setReferenceCounted(false)
+                voiceWakeLock = this
+            }
+            runCatching {
+                wl.acquire(VOICE_WAKELOCK_TIMEOUT_MS)
+                logger.d(TAG, "Acquired bounded partial WakeLock (${VOICE_WAKELOCK_TIMEOUT_MS / 1000}s) for BLE voice turn")
+            }.onFailure { err ->
+                logger.w(TAG, "Voice WakeLock acquire skipped: ${err.message}")
+            }
+        }
+    }
+
+    private fun releaseVoiceWakeLock() {
+        synchronized(wakeLockGuard) {
+            val wl = voiceWakeLock ?: return
+            if (wl.isHeld) {
+                runCatching {
+                    wl.release()
+                    logger.d(TAG, "Released bounded partial WakeLock")
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun requestBleConnectionPriorityHigh() {
         priorityRestoreJob?.cancel()
         runCatching {
@@ -1564,6 +1605,7 @@ class AndroidBleTransport(
                         relayingReqId = -1
                     }
                 }
+                releaseVoiceWakeLock()
                 scheduleConnectionPriorityRestore()
             }
         }
@@ -1580,6 +1622,7 @@ class AndroidBleTransport(
             is LyraResponse.Status -> _status.value = response.status
             is LyraResponse.WifiList -> _wifiNetworks.value = response.networks
             is LyraResponse.VoiceRequest -> {
+                acquireVoiceWakeLock()
                 requestBleConnectionPriorityHigh()
                 val isDuplicateRetry = synchronized(voiceRxLock) {
                     if (activeVoiceReq?.id == response.id) {
@@ -1690,6 +1733,7 @@ class AndroidBleTransport(
                                     error = "BLE audio incomplete"
                                 )
                             )
+                            releaseVoiceWakeLock()
                             scheduleConnectionPriorityRestore()
                         } else {
                             dispatchBleVoiceRelay(capturedReq, assembled)
@@ -1722,6 +1766,8 @@ class AndroidBleTransport(
         private const val SCAN_TIMEOUT_MS = 12_000L
         private const val SHUTDOWN_ACK_TIMEOUT_MS = 1_500L
         private const val PRIORITY_RESTORE_DELAY_MS = 15_000L
+        private const val VOICE_WAKELOCK_TAG = "LyraCharm:BleVoiceRelay"
+        private const val VOICE_WAKELOCK_TIMEOUT_MS = 65_000L
     }
 }
 

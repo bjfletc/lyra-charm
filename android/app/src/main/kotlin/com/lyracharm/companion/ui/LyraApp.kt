@@ -38,13 +38,12 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyracharm.companion.bluetooth.ConnectionState
 import com.lyracharm.companion.theme.LyraPalette
 
 private fun tabIcon(tab: LyraTab): ImageVector = when (tab) {
@@ -58,21 +57,17 @@ private fun tabIcon(tab: LyraTab): ImageVector = when (tab) {
 fun LyraApp(
     viewModel: LyraViewModel,
     onRequestBlePermissions: () -> Unit,
-    onToggleBridgeService: (Boolean, String) -> Unit
+    onSyncBridgeService: (shouldRun: Boolean, isActiveRelay: Boolean, isConnected: Boolean, modeLabel: String) -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
-    var bridgeServiceStartedOnce by remember { mutableStateOf(false) }
+    val shouldRunService = state.bridgeActive || state.autoRelayEnabled
+    val isConnected = state.connectionState == ConnectionState.CONNECTED
 
-    LaunchedEffect(state.bridgeActive) {
-        if (state.bridgeActive) {
-            bridgeServiceStartedOnce = true
-            val modeLabel = "${state.status.modeEnum.displayName} · ${state.status.modeEnum.subtitle}"
-            onToggleBridgeService(true, modeLabel)
-        } else if (bridgeServiceStartedOnce) {
-            val modeLabel = "${state.status.modeEnum.displayName} · ${state.status.modeEnum.subtitle}"
-            onToggleBridgeService(false, modeLabel)
-        }
+    LaunchedEffect(shouldRunService, state.bridgeActive, isConnected, state.status.activeMode) {
+        val modeLabel = state.status.modeEnum.displayName
+        onSyncBridgeService(shouldRunService, state.bridgeActive, isConnected, modeLabel)
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -217,7 +212,8 @@ fun LyraApp(
                         WorkspacePaneContent(
                             state = state,
                             viewModel = viewModel,
-                            onToggleBridge = handleBridgeToggle
+                            onToggleBridge = handleBridgeToggle,
+                            onRequestBatteryUnrestricted = onRequestBatteryUnrestricted
                         )
                     }
                 }
@@ -244,7 +240,8 @@ fun LyraApp(
                     WorkspacePaneContent(
                         state = state,
                         viewModel = viewModel,
-                        onToggleBridge = handleBridgeToggle
+                        onToggleBridge = handleBridgeToggle,
+                        onRequestBatteryUnrestricted = onRequestBatteryUnrestricted
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -257,13 +254,15 @@ fun LyraApp(
 private fun WorkspacePaneContent(
     state: LyraUiState,
     viewModel: LyraViewModel,
-    onToggleBridge: (Boolean) -> Unit
+    onToggleBridge: (Boolean) -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit
 ) {
     when (state.selectedTab) {
         LyraTab.HOME -> OverviewPane(
             state = state,
             onToggleBridge = onToggleBridge,
             onToggleAutoRelay = viewModel::setAutoRelayEnabled,
+            onRequestBatteryUnrestricted = onRequestBatteryUnrestricted,
             onPushCard = viewModel::pushQuickCard,
             onDismissCard = viewModel::dismissCard,
             onRefreshBridgeStatus = viewModel::refreshBridgeStatus,

@@ -1,10 +1,14 @@
 package com.lyracharm.companion
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -12,9 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
-import com.lyracharm.companion.bluetooth.RealLyraBleTransport
 import com.lyracharm.companion.logging.LyraLogger
-import com.lyracharm.companion.network.HttpBridgeStatusFetcher
 import com.lyracharm.companion.service.LyraBridgeService
 import com.lyracharm.companion.theme.LyraTheme
 import com.lyracharm.companion.ui.LyraApp
@@ -22,25 +24,13 @@ import com.lyracharm.companion.ui.LyraViewModel
 
 class MainActivity : ComponentActivity() {
 
-    private val prefs by lazy {
-        applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-    }
-
     private val viewModel: LyraViewModel by viewModels {
+        val runtime = (application as LyraApplication).relayRuntime
         LyraViewModel.factory(
-            transport = RealLyraBleTransport(
-                context = applicationContext,
-                logger = LyraLogger.shared
-            ),
+            transport = runtime.transport,
             logger = LyraLogger.shared,
-            bridgeFetcher = HttpBridgeStatusFetcher(
-                isOnCellularOnly = { LyraBridgeService.isCellularOnly(applicationContext) }
-            ),
-            enableBridgePolling = true,
-            initialAutoRelayEnabled = prefs.getBoolean(KEY_AUTO_RELAY_ENABLED, true),
-            onAutoRelayEnabledChanged = { enabled ->
-                prefs.edit().putBoolean(KEY_AUTO_RELAY_ENABLED, enabled).apply()
-            }
+            closeTransportOnClear = false,
+            relayRuntime = runtime
         )
     }
 
@@ -71,18 +61,17 @@ class MainActivity : ComponentActivity() {
                 LyraApp(
                     viewModel = viewModel,
                     onRequestBlePermissions = ::requestBlePermissions,
-                    onToggleBridgeService = { enable, modeLabel ->
+                    onSyncBridgeService = { shouldRun, isActiveRelay, isConnected, modeLabel ->
                         viewModel.updateRelayReadiness(LyraBridgeService.refreshReadiness(applicationContext))
-                        runCatching {
-                            if (enable) {
-                                LyraBridgeService.start(this, modeLabel)
-                            } else {
-                                LyraBridgeService.stop(this)
-                            }
-                        }.onFailure { err ->
-                            LyraLogger.shared.w("BridgeSvc", "Foreground service notice: ${err.message}")
-                        }
-                    }
+                        LyraBridgeService.sync(
+                            context = this,
+                            shouldRun = shouldRun,
+                            isActiveRelay = isActiveRelay,
+                            isConnected = isConnected,
+                            modeLabel = modeLabel
+                        )
+                    },
+                    onRequestBatteryUnrestricted = ::requestIgnoreBatteryOptimizations
                 )
             }
         }
@@ -91,6 +80,22 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.updateRelayReadiness(LyraBridgeService.refreshReadiness(applicationContext))
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations() {
+        val directIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        runCatching {
+            startActivity(directIntent)
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }.onFailure { err ->
+                LyraLogger.shared.w("Battery", "Could not open battery optimization settings: ${err.message}")
+            }
+        }
     }
 
     private fun requestBlePermissions() {
@@ -107,10 +112,5 @@ class MainActivity : ComponentActivity() {
         if (missing.isNotEmpty()) {
             permissionLauncher.launch(missing.toTypedArray())
         }
-    }
-
-    companion object {
-        private const val PREFS_NAME = "lyra_companion_prefs"
-        private const val KEY_AUTO_RELAY_ENABLED = "auto_relay_enabled"
     }
 }

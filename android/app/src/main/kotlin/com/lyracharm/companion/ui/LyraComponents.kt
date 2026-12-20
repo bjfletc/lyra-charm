@@ -844,6 +844,7 @@ fun OverviewPane(
     onRefreshBridgeStatus: () -> Unit = {},
     onUpdateBridgeUrl: (String) -> Unit = {},
     onToggleAutoRelay: (Boolean) -> Unit = {},
+    onRequestBatteryUnrestricted: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val status = state.status
@@ -964,7 +965,7 @@ fun OverviewPane(
                     }
                 }
 
-                // Live Pixel Bluetooth + Network / Tethering readiness pills
+                // Live Pixel Bluetooth + Network readiness pills
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -985,6 +986,31 @@ fun OverviewPane(
                     )
                 }
 
+                // Unrestricted Battery / Doze Exemption pill for reliable locked-screen operation
+                ReadinessPill(
+                    icon = if (readiness.batteryUnrestricted) Icons.Rounded.CheckCircle else Icons.Rounded.BatteryChargingFull,
+                    label = if (readiness.batteryUnrestricted) {
+                        "Background · Unrestricted"
+                    } else {
+                        "Background · Tap to Exempt Doze"
+                    },
+                    ready = readiness.batteryUnrestricted,
+                    showStatusSuffix = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !readiness.batteryUnrestricted) {
+                            onRequestBatteryUnrestricted()
+                        }
+                        .semantics {
+                            contentDescription = if (readiness.batteryUnrestricted) {
+                                "Background battery unrestricted"
+                            } else {
+                                "Tap to exempt app from Android Doze battery optimization"
+                            }
+                        }
+                )
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = LyraPalette.BgDeep.copy(alpha = 0.85f),
@@ -992,7 +1018,7 @@ fun OverviewPane(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "ESP32-S3 uses BLE 5.0 (not Classic BT PAN). Enable this relay to bridge your charm to Pixel 5G/Wi-Fi automatically alongside system Bluetooth tethering.",
+                        text = "Runs in a persistent BLE 5.0 foreground service while locked (no hotspot or BT tethering needed). Keep Battery Unrestricted so Android Doze never pauses 5G voice relay.",
                         style = MaterialTheme.typography.bodySmall,
                         color = LyraPalette.TextSecondary,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)

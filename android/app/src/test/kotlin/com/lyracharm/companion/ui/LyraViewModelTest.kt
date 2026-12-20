@@ -1,6 +1,9 @@
 package com.lyracharm.companion.ui
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.lyracharm.companion.bluetooth.ConnectionState
+import com.lyracharm.companion.bluetooth.LyraBleTransport
 import com.lyracharm.companion.bluetooth.MockLyraBleTransport
 import com.lyracharm.companion.bluetooth.TransportMode
 import com.lyracharm.companion.logging.LogLevel
@@ -11,9 +14,13 @@ import com.lyracharm.companion.protocol.CardType
 import com.lyracharm.companion.protocol.FontStyleOption
 import com.lyracharm.companion.protocol.LyraMode
 import com.lyracharm.companion.protocol.LyraSettingsUpdate
+import com.lyracharm.companion.service.LyraRelayRuntime
 import com.lyracharm.companion.service.PixelRelayReadiness
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -263,5 +270,105 @@ class LyraViewModelTest {
         assertFalse(vm.uiState.value.autoRelayEnabled)
         assertFalse(vm.uiState.value.bridgeActive)
         assertFalse(vm.uiState.value.relayAutoActivated)
+    }
+
+    @Test
+    fun closeTransportOnClearFalsePreservesSharedTransportAndRuntimeRunsInBackground() = runTest(testDispatcher) {
+        val logger = LyraLogger(logcatSink = { _, _, _ -> })
+        var closeCalls = 0
+        val baseMock = MockLyraBleTransport(
+            logger = logger,
+            connectDelayMs = 0L,
+            rebootStepDelayMs = 0L,
+            enableTelemetryHeartbeat = false
+        )
+        val trackedTransport = object : LyraBleTransport by baseMock {
+            override fun close() {
+                closeCalls++
+                baseMock.close()
+            }
+        }
+
+        // 1. Verify batteryUnrestricted readiness flag propagates into UI state
+        val readiness = PixelRelayReadiness(
+            bluetoothEnabled = true,
+            internetAvailable = true,
+            uplinkLabel = "5G Cellular Ready",
+            tetheringHint = "BLE 5.0 Bridge Ready",
+            isCellularOnly = true,
+            batteryUnrestricted = true
+        )
+        assertTrue(readiness.batteryUnrestricted)
+        assertTrue(readiness.isCellularOnly)
+
+        // 2. Run process-wide LyraRelayRuntime with a ViewModel bound & then cleared (like swiping MainActivity)
+        val serviceEvents = mutableListOf<Triple<Boolean, Boolean, Boolean>>()
+        val runtimeScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        val runtime = LyraRelayRuntime(
+            transport = trackedTransport,
+            bridgeFetcher = BridgeStatusFetcher { url ->
+                BridgeStatusParser.parse("""{"ollama":{"online":true},"gemini":{"configured":true}}""", url)
+            },
+            logger = logger,
+            scope = runtimeScope,
+            initialAutoRelayEnabled = true,
+            onServiceStateChanged = { shouldRun, isActiveRelay, isConnected, _ ->
+                serviceEvents.add(Triple(shouldRun, isActiveRelay, isConnected))
+            },
+            bridgePollIntervalMs = 60_000L,
+            autoRelayPauseDebounceMs = 10_000L
+        )
+
+        val store = ViewModelStore()
+        val vm = ViewModelProvider(
+            store,
+            LyraViewModel.factory(
+                transport = trackedTransport,
+                logger = logger,
+                closeTransportOnClear = false,
+                relayRuntime = runtime
+            )
+        )[LyraViewModel::class.java]
+        runCurrent()
+        vm.updateRelayReadiness(readiness)
+        assertTrue(vm.uiState.value.relayReadiness.batteryUnrestricted)
+        assertEquals(ConnectionState.CONNECTED, vm.uiState.value.connectionState)
+
+        // Clear ViewModel (simulates Activity destroy / swipe away): transport MUST NOT be closed!
+        store.clear()
+        assertEquals(0, closeCalls)
+        assertEquals(ConnectionState.CONNECTED, trackedTransport.connectionState.value)
+
+        // While Activity/ViewModel is completely gone, Charm leaves Wi-Fi -> runtime STILL auto-activates 5G Relay!
+        baseMock.simulateWifiState(wifiConnected = false, relayNeeded = true)
+        runCurrent()
+        assertTrue(runtime.bridgeActive.value)
+        assertTrue(runtime.relayAutoActivated.value)
+        assertTrue(serviceEvents.any { (shouldRun, isActiveRelay, isConnected) -> shouldRun && isActiveRelay && isConnected })
+
+        // Charm rejoins Wi-Fi -> after 10s debounce runtime returns to Standby (shouldRun=true, isActiveRelay=false)
+        baseMock.simulateWifiState(wifiConnected = true, relayNeeded = false)
+        runCurrent()
+        advanceTimeBy(10_500L)
+        runCurrent()
+        assertFalse(runtime.bridgeActive.value)
+        assertTrue(runtime.shouldKeepServiceRunning)
+        assertEquals(Triple(true, false, true), serviceEvents.last())
+
+        // Contrast: default closeTransportOnClear = true closes transport on ViewModel clear
+        val store2 = ViewModelStore()
+        ViewModelProvider(
+            store2,
+            LyraViewModel.factory(
+                transport = trackedTransport,
+                logger = logger,
+                closeTransportOnClear = true
+            )
+        )[LyraViewModel::class.java]
+        store2.clear()
+        assertEquals(1, closeCalls)
+
+        runtime.shutdownRuntime()
+        runtimeScope.cancel()
     }
 }

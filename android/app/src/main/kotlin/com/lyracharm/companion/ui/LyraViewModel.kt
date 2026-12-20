@@ -16,6 +16,7 @@ import com.lyracharm.companion.protocol.LyraMode
 import com.lyracharm.companion.protocol.LyraSettingsUpdate
 import com.lyracharm.companion.protocol.LyraStatus
 import com.lyracharm.companion.protocol.WifiNetworkEntry
+import com.lyracharm.companion.service.LyraRelayRuntime
 import com.lyracharm.companion.service.PixelRelayReadiness
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,18 +72,21 @@ class LyraViewModel(
     private val bridgePollIntervalMs: Long = DEFAULT_BRIDGE_POLL_MS,
     initialAutoRelayEnabled: Boolean = true,
     private val onAutoRelayEnabledChanged: ((Boolean) -> Unit)? = null,
-    private val autoRelayPauseDebounceMs: Long = DEFAULT_AUTO_RELAY_PAUSE_DEBOUNCE_MS
+    private val autoRelayPauseDebounceMs: Long = DEFAULT_AUTO_RELAY_PAUSE_DEBOUNCE_MS,
+    private val closeTransportOnClear: Boolean = true,
+    private val relayRuntime: LyraRelayRuntime? = null
 ) : ViewModel() {
 
     private var activeTransport: LyraBleTransport = transport
     private var observerJobs: List<Job> = emptyList()
+    private var runtimeObserverJobs: List<Job> = emptyList()
     private var bridgePollJob: Job? = null
     private var autoRelayPauseJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         LyraUiState(
             transportMode = activeTransport.mode,
-            autoRelayEnabled = initialAutoRelayEnabled
+            autoRelayEnabled = relayRuntime?.autoRelayEnabled?.value ?: initialAutoRelayEnabled
         )
     )
     val uiState: StateFlow<LyraUiState> = _uiState.asStateFlow()
@@ -94,12 +98,45 @@ class LyraViewModel(
             }
         }
         bindTransport(activeTransport)
-        if (autoConnectOnStart) {
-            connect()
+        if (relayRuntime != null) {
+            bindRelayRuntime(relayRuntime)
+            relayRuntime.ensureStarted(autoConnect = autoConnectOnStart)
+        } else {
+            if (autoConnectOnStart) {
+                connect()
+            }
+            if (enableBridgePolling && bridgeFetcher != null) {
+                startBridgePolling()
+            }
         }
-        if (enableBridgePolling && bridgeFetcher != null) {
-            startBridgePolling()
+    }
+
+    private fun bindRelayRuntime(runtime: LyraRelayRuntime) {
+        runtimeObserverJobs.forEach { it.cancel() }
+        _uiState.update {
+            it.copy(
+                bridgeUrl = runtime.bridgeUrl.value,
+                bridgeStatus = runtime.bridgeStatus.value,
+                isBridgeRefreshing = runtime.isBridgeRefreshing.value,
+                bridgeActive = runtime.bridgeActive.value,
+                autoRelayEnabled = runtime.autoRelayEnabled.value,
+                relayAutoActivated = runtime.relayAutoActivated.value,
+                manualRelayPauseInOfflineSession = runtime.manualRelayPauseInOfflineSession.value
+            )
         }
+        runtimeObserverJobs = listOf(
+            viewModelScope.launch { runtime.bridgeUrl.collect { v -> _uiState.update { it.copy(bridgeUrl = v) } } },
+            viewModelScope.launch { runtime.bridgeStatus.collect { v -> _uiState.update { it.copy(bridgeStatus = v) } } },
+            viewModelScope.launch { runtime.isBridgeRefreshing.collect { v -> _uiState.update { it.copy(isBridgeRefreshing = v) } } },
+            viewModelScope.launch { runtime.bridgeActive.collect { v -> _uiState.update { it.copy(bridgeActive = v) } } },
+            viewModelScope.launch { runtime.autoRelayEnabled.collect { v -> _uiState.update { it.copy(autoRelayEnabled = v) } } },
+            viewModelScope.launch { runtime.relayAutoActivated.collect { v -> _uiState.update { it.copy(relayAutoActivated = v) } } },
+            viewModelScope.launch {
+                runtime.manualRelayPauseInOfflineSession.collect { v ->
+                    _uiState.update { it.copy(manualRelayPauseInOfflineSession = v) }
+                }
+            }
+        )
     }
 
     private fun bindTransport(transport: LyraBleTransport) {
@@ -120,13 +157,13 @@ class LyraViewModel(
             viewModelScope.launch {
                 transport.connectionState.collect { state ->
                     _uiState.update { it.copy(connectionState = state) }
-                    evaluateAutoRelay()
+                    if (relayRuntime == null) evaluateAutoRelay()
                 }
             },
             viewModelScope.launch {
                 transport.status.collect { status ->
                     _uiState.update { it.copy(status = status) }
-                    evaluateAutoRelay()
+                    if (relayRuntime == null) evaluateAutoRelay()
                 }
             },
             viewModelScope.launch {
@@ -301,6 +338,19 @@ class LyraViewModel(
     }
 
     fun setBridgeActive(active: Boolean) {
+        if (relayRuntime != null) {
+            relayRuntime.setBridgeActive(active)
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (active) {
+                        "5G ↔ BLE Relay Bridge enabled"
+                    } else {
+                        "5G ↔ BLE Relay Bridge paused"
+                    }
+                )
+            }
+            return
+        }
         autoRelayPauseJob?.cancel()
         autoRelayPauseJob = null
         val cur = _uiState.value
@@ -325,6 +375,10 @@ class LyraViewModel(
     }
 
     fun setAutoRelayEnabled(enabled: Boolean) {
+        if (relayRuntime != null) {
+            relayRuntime.setAutoRelayEnabled(enabled)
+            return
+        }
         onAutoRelayEnabledChanged?.invoke(enabled)
         if (!enabled) {
             autoRelayPauseJob?.cancel()
@@ -405,6 +459,11 @@ class LyraViewModel(
     }
 
     fun updateBridgeUrl(url: String) {
+        if (relayRuntime != null) {
+            val normalized = relayRuntime.updateBridgeUrl(url)
+            _uiState.update { it.copy(snackbarMessage = "Bridge host set to $normalized") }
+            return
+        }
         val normalized = BridgeBackendsSnapshot.normalizeBaseUrl(url)
         _uiState.update {
             it.copy(
@@ -416,6 +475,10 @@ class LyraViewModel(
     }
 
     fun refreshBridgeStatus() {
+        if (relayRuntime != null) {
+            relayRuntime.refreshBridgeStatus()
+            return
+        }
         val fetcher = bridgeFetcher ?: return
         viewModelScope.launch {
             fetchBridgeStatusOnce(fetcher)
@@ -469,7 +532,11 @@ class LyraViewModel(
     override fun onCleared() {
         bridgePollJob?.cancel()
         autoRelayPauseJob?.cancel()
-        transport.close()
+        observerJobs.forEach { it.cancel() }
+        runtimeObserverJobs.forEach { it.cancel() }
+        if (closeTransportOnClear) {
+            transport.close()
+        }
         super.onCleared()
     }
 
@@ -484,7 +551,9 @@ class LyraViewModel(
             bridgeFetcher: BridgeStatusFetcher? = null,
             enableBridgePolling: Boolean = false,
             initialAutoRelayEnabled: Boolean = true,
-            onAutoRelayEnabledChanged: ((Boolean) -> Unit)? = null
+            onAutoRelayEnabledChanged: ((Boolean) -> Unit)? = null,
+            closeTransportOnClear: Boolean = true,
+            relayRuntime: LyraRelayRuntime? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -494,7 +563,9 @@ class LyraViewModel(
                     bridgeFetcher = bridgeFetcher,
                     enableBridgePolling = enableBridgePolling,
                     initialAutoRelayEnabled = initialAutoRelayEnabled,
-                    onAutoRelayEnabledChanged = onAutoRelayEnabledChanged
+                    onAutoRelayEnabledChanged = onAutoRelayEnabledChanged,
+                    closeTransportOnClear = closeTransportOnClear,
+                    relayRuntime = relayRuntime
                 ) as T
             }
         }
