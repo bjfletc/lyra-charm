@@ -1486,6 +1486,127 @@ void testPipCardKindsAndStatusTelemetry() {
     EXPECT_TRUE(st_json.getString("card_kind", card_kind) && card_kind == "none");
 }
 
+// ---------------------------------------------------------------------------
+// 24. Native Hardware Timer: Live Tick, Mid-Timer Query, Sleep Inhibit, Expiry Chime & Post-Speech Timeout
+// ---------------------------------------------------------------------------
+void testNativeHardwareTimerLifecycleAndPostSpeechTimeout() {
+    TestHarness h;
+    int         expired_calls = 0;
+    int         chime_calls   = 0;
+
+    h.ui.setOnTimerActivityChanged([&](bool busy) {
+        h.power.setSleepInhibited(busy, h.sys_hal.now_ms);
+    });
+    h.ui.setOnTimerExpired([&]() {
+        ++expired_calls;
+        h.power.wake(h.sys_hal.now_ms, WakeReason::AntigravityPush);
+    });
+    h.ui.setOnTimerChime([&]() { ++chime_calls; });
+
+    // (a) Start 30s timer via protocol; verify live 1s ticks and NO premature 8s card timeout
+    h.sys_hal.now_ms = 10000;
+    std::string ack_start = h.proto.handleCommandLine(
+        R"({"cmd":"start_timer","seconds":30,"label":"tea"})", CommandSource::UsbSerial);
+    json::Value j;
+    bool        ok = false;
+    EXPECT_TRUE(json::parse(ack_start, j) && j.getBool("ok", ok) && ok);
+    EXPECT_TRUE(h.ui.timerState().active);
+    EXPECT_FALSE(h.ui.timerState().ringing);
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(30));
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().headline, std::string("0:30"));
+
+    // Advance 12s (> default 8s card_timeout_sec): active timer card MUST stay visible and tick to 0:18!
+    for (uint64_t dt = 1000; dt <= 12000; dt += 1000) {
+        h.sys_hal.now_ms = 10000 + dt;
+        h.ui.tick(h.sys_hal.now_ms);
+    }
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(18));
+    EXPECT_EQ(h.ui.currentCard().headline, std::string("0:18"));
+
+    // (b) Ask another question mid-timer (e.g. Local Gemma fact): fact card displays for 8s after speech,
+    //     then auto-dismisses back to Lyra avatar while timer keeps ticking in the background!
+    h.sys_hal.now_ms = 22000;
+    h.ui.setSpeaking(true, h.sys_hal.now_ms);
+    h.ui.showCard(CardType::Fact, "Local Gemma", "Root veggie", "A potato is a tuber", h.sys_hal.now_ms, "fact");
+    // Simulate 5 seconds of TTS playback (card timeout must NOT tick during speech!)
+    h.sys_hal.now_ms = 27000;
+    h.ui.tick(h.sys_hal.now_ms);
+    h.ui.setSpeaking(false, h.sys_hal.now_ms);
+    h.ui.refreshCardTimeout(h.sys_hal.now_ms);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().title, std::string("Local Gemma"));
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(13));  // Kept ticking during speech!
+
+    // 7s after speech finished -> fact card MUST still be visible (full 8s post-speech window!)
+    h.sys_hal.now_ms = 34000;
+    h.ui.tick(h.sys_hal.now_ms);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().title, std::string("Local Gemma"));
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(6));
+
+    // 8s after speech finished -> fact card dismisses cleanly to avatar, timer still running in bg!
+    h.sys_hal.now_ms = 35000;
+    h.ui.tick(h.sys_hal.now_ms);
+    EXPECT_FALSE(h.ui.isCardVisible());
+    EXPECT_TRUE(h.ui.timerState().active);
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(5));
+    auto bg_snap = h.ui.buildFrameSnapshot();
+    EXPECT_TRUE(bg_snap.timer_active);
+    EXPECT_EQ(bg_snap.timer_remaining_sec, static_cast<uint32_t>(5));
+
+    // (c) Sleep inhibit prevents dormant sleep even well past sleep_timeout_sec while timer is active
+    h.power.setSleepTimeoutSec(15);
+    h.power.tick(h.sys_hal.now_ms);
+    EXPECT_FALSE(h.power.isSleeping());
+    EXPECT_FALSE(h.power.isDimmed());
+
+    // (d) Timer hits 0:00 at t=40000 -> wakes, shows Timer Done! 0:00, rings 3 chimes spaced 2.5s
+    h.sys_hal.now_ms = 40000;
+    h.ui.tick(h.sys_hal.now_ms);
+    EXPECT_TRUE(h.ui.timerState().ringing);
+    EXPECT_EQ(expired_calls, 1);
+    EXPECT_EQ(chime_calls, 1);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().title, std::string("Timer Done!"));
+    EXPECT_EQ(h.ui.currentCard().headline, std::string("0:00"));
+
+    // Verify get_status reports timer_active, timer_ringing, timer_remaining_sec, timer_label
+    std::string st_ring = h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::UsbSerial);
+    json::Value stj;
+    bool        t_act = false, t_ring = false;
+    int64_t     t_rem = -1;
+    std::string t_lbl;
+    EXPECT_TRUE(json::parse(st_ring, stj));
+    EXPECT_TRUE(stj.getBool("timer_active", t_act) && t_act);
+    EXPECT_TRUE(stj.getBool("timer_ringing", t_ring) && t_ring);
+    EXPECT_TRUE(stj.getInt("timer_remaining_sec", t_rem) && t_rem == 0);
+    EXPECT_TRUE(stj.getString("timer_label", t_lbl) && t_lbl == "tea");
+
+    // Second chime at +2.5s
+    h.sys_hal.now_ms = 42500;
+    h.ui.tick(h.sys_hal.now_ms);
+    EXPECT_EQ(chime_calls, 2);
+
+    // Tap screen immediately silences ringing & clears timer + releases sleep inhibit
+    EXPECT_TRUE(h.ui.onScreenTap());
+    EXPECT_FALSE(h.ui.timerState().active);
+    EXPECT_FALSE(h.ui.timerState().ringing);
+    EXPECT_FALSE(h.ui.isCardVisible());
+    EXPECT_FALSE(h.power.isSleepInhibited());
+
+    // (e) cancel_timer clears an active timer cleanly via protocol
+    h.sys_hal.now_ms = 50000;
+    h.proto.handleCommandLine(R"({"cmd":"start_timer","seconds":45,"label":"pasta"})", CommandSource::BleGatt);
+    EXPECT_TRUE(h.ui.timerState().active);
+    std::string ack_cancel = h.proto.handleCommandLine(R"({"cmd":"cancel_timer"})", CommandSource::BleGatt);
+    EXPECT_TRUE(json::parse(ack_cancel, j) && j.getBool("ok", ok) && ok);
+    EXPECT_FALSE(h.ui.timerState().active);
+    EXPECT_FALSE(h.ui.isCardVisible());
+    EXPECT_FALSE(h.power.isSleepInhibited());
+}
+
 }  // namespace
 
 int main() {
@@ -1515,6 +1636,7 @@ int main() {
     runTest("protocol_shutdown_ack_before_poweroff", testProtocolShutdownAckBeforePowerOff);
     runTest("ui_pc_offline_keeps_gemini_available", testIndependentAvailabilityGeminiReadyWhenPcOffline);
     runTest("pip_card_kinds_and_status_telemetry", testPipCardKindsAndStatusTelemetry);
+    runTest("native_hardware_timer_lifecycle_and_post_speech_timeout", testNativeHardwareTimerLifecycleAndPostSpeechTimeout);
 
     std::cout << "============================================================\n";
     std::cout << "Summary: " << g_tests_passed << "/" << g_tests_run << " passed, "

@@ -431,6 +431,7 @@ std::string LyraProtocol::buildStatusJson() const {
     sys_.getWifiStatus(wifi_connected, active_ssid, rssi);
 
     const VisualCard& card        = ui_.currentCard();
+    const TimerState& tmr         = ui_.timerState();
     const std::string card_kind   = card.visible
                                         ? (card.kind.empty() ? std::string(cardTypeToString(card.type)) : card.kind)
                                         : std::string("none");
@@ -463,6 +464,10 @@ std::string LyraProtocol::buildStatusJson() const {
         << "\"card_title\":" << json::quote(card.visible ? card.title : std::string()) << ","
         << "\"card_value\":" << json::quote(card.visible ? card.headline : std::string()) << ","
         << "\"card_subtitle\":" << json::quote(card.visible ? card.subtitle : std::string()) << ","
+        << "\"timer_active\":" << (tmr.active ? "true" : "false") << ","
+        << "\"timer_ringing\":" << (tmr.ringing ? "true" : "false") << ","
+        << "\"timer_remaining_sec\":" << (tmr.active ? tmr.remaining_sec : 0U) << ","
+        << "\"timer_label\":" << json::quote(tmr.active ? tmr.label : std::string()) << ","
         << "\"colors\":{"
         << "\"gemma\":" << json::quote(colors.gemma) << ","
         << "\"gemini\":" << json::quote(colors.gemini) << ","
@@ -563,7 +568,36 @@ std::string LyraProtocol::handleCommandLine(const std::string& json_line,
     if (cmd == "dismiss_card") {
         power_.recordActivity(now_ms, wake_reason);
         ui_.dismissCard();
+        if (!ui_.isTimerBusy()) {
+            power_.setSleepInhibited(false, now_ms);
+        }
         return emit("{\"type\":\"ack\",\"cmd\":\"dismiss_card\",\"ok\":true}");
+    }
+
+    if (cmd == "start_timer") {
+        int64_t seconds = 0;
+        if (!req.getInt("seconds", seconds) || seconds < 1 || seconds > 86400) {
+            return emit(buildErrorAck(cmd, "Invalid 'seconds'; expected 1..86400"));
+        }
+        std::string label;
+        req.getString("label", label);
+        bool show_card = true;
+        req.getBool("show_card", show_card);
+
+        power_.recordActivity(now_ms, wake_reason);
+        power_.setSleepInhibited(true, now_ms);
+        ui_.startTimer(static_cast<uint32_t>(seconds), label, now_ms, show_card);
+        const TimerState& tmr = ui_.timerState();
+        return emit("{\"type\":\"ack\",\"cmd\":\"start_timer\",\"ok\":true,\"timer_active\":true,"
+                    "\"timer_remaining_sec\":" + std::to_string(tmr.remaining_sec)
+                    + ",\"timer_label\":" + json::quote(tmr.label) + "}");
+    }
+
+    if (cmd == "cancel_timer") {
+        power_.recordActivity(now_ms, wake_reason);
+        ui_.cancelTimer(now_ms);
+        power_.setSleepInhibited(false, now_ms);
+        return emit("{\"type\":\"ack\",\"cmd\":\"cancel_timer\",\"ok\":true,\"timer_active\":false}");
     }
 
     if (cmd == "wifi_list") {

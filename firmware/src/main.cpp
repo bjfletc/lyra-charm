@@ -109,6 +109,8 @@ std::string g_ble_reply_kind;
 std::string g_ble_reply_title;
 std::string g_ble_reply_headline;
 std::string g_ble_reply_subtitle;
+int         g_ble_reply_timer_sec   = 0;
+std::string g_ble_reply_timer_label;
 std::string g_ble_reply_error;
 uint8_t*    g_ble_reply_adpcm_buf   = nullptr;
 size_t      g_ble_reply_adpcm_cap   = 0;
@@ -372,6 +374,47 @@ uint32_t extractJsonUintField(const std::string& json, const char* key, uint32_t
     return out;
 }
 
+int extractJsonIntField(const std::string& json, const char* key, int default_val) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t      pos    = json.find(needle);
+    if (pos == std::string::npos) return default_val;
+    size_t colon = json.find(':', pos + needle.size());
+    if (colon == std::string::npos) return default_val;
+    size_t val = colon + 1;
+    while (val < json.size() && (json[val] == ' ' || json[val] == '\t')) ++val;
+    if (val >= json.size()) return default_val;
+    bool neg = false;
+    if (json[val] == '-') {
+        neg = true;
+        ++val;
+    }
+    if (val >= json.size() || json[val] < '0' || json[val] > '9') return default_val;
+    int out = 0;
+    while (val < json.size() && json[val] >= '0' && json[val] <= '9') {
+        out = out * 10 + static_cast<int>(json[val] - '0');
+        ++val;
+    }
+    return neg ? -out : out;
+}
+
+int parseSignedIntHeader(const std::string& raw) {
+    size_t i = 0;
+    while (i < raw.size() && (raw[i] == ' ' || raw[i] == '\t')) ++i;
+    if (i >= raw.size()) return 0;
+    bool neg = false;
+    if (raw[i] == '-') {
+        neg = true;
+        ++i;
+    }
+    if (i >= raw.size() || raw[i] < '0' || raw[i] > '9') return 0;
+    int out = 0;
+    while (i < raw.size() && raw[i] >= '0' && raw[i] <= '9') {
+        out = out * 10 + static_cast<int>(raw[i] - '0');
+        ++i;
+    }
+    return neg ? -out : out;
+}
+
 std::string extractJsonStringField(const std::string& json, const char* key) {
     std::string needle = std::string("\"") + key + "\"";
     size_t      pos    = json.find(needle);
@@ -437,8 +480,10 @@ bool handleBleRelayCommand(const std::string& line) {
             if (g_ble_reply_subtitle.empty()) {
                 g_ble_reply_subtitle = extractJsonStringField(line, "subtitle");
             }
-            g_ble_reply_expected  = extractJsonUintField(line, "bytes", 0);
-            g_ble_reply_adpcm_len = 0;
+            g_ble_reply_timer_sec   = extractJsonIntField(line, "timer_sec", 0);
+            g_ble_reply_timer_label = extractJsonStringField(line, "timer_label");
+            g_ble_reply_expected    = extractJsonUintField(line, "bytes", 0);
+            g_ble_reply_adpcm_len   = 0;
         }
         return true;
     }
@@ -1089,7 +1134,9 @@ void processDirectGeminiVoiceTurn(const uint8_t* adpcm_data,
 
         uint64_t t_done = g_system_hal.millis();
         g_ui.setSpeaking(false, t_done);
+        g_ui.refreshCardTimeout(t_done);
         g_power.recordActivity(t_done, lyra::WakeReason::Voice);
+        g_last_boot_release_ms = t_done;
         return;
     }
 
@@ -1133,6 +1180,8 @@ bool processBleRelayVoiceTurn(const uint8_t* adpcm_data,
     g_ble_reply_title.clear();
     g_ble_reply_headline.clear();
     g_ble_reply_subtitle.clear();
+    g_ble_reply_timer_sec = 0;
+    g_ble_reply_timer_label.clear();
     g_ble_reply_error.clear();
 
     const char* think_title = (g_ui.mode() == lyra::BrainMode::Gemma)
@@ -1218,7 +1267,15 @@ bool processBleRelayVoiceTurn(const uint8_t* adpcm_data,
 
     uint64_t t_reply = g_system_hal.millis();
     g_ui.setSpeaking(true, t_reply);
-    g_ui.showCard(card_type, title, headline, subtitle, t_reply, g_ble_reply_kind);
+    if (g_ble_reply_timer_sec > 0) {
+        std::string tlabel = g_ble_reply_timer_label.empty() ? subtitle : g_ble_reply_timer_label;
+        g_ui.startTimer(static_cast<uint32_t>(g_ble_reply_timer_sec), tlabel, t_reply, /*show_card=*/true);
+    } else {
+        if (g_ble_reply_timer_sec < 0) {
+            g_ui.cancelTimer(t_reply);
+        }
+        g_ui.showCard(card_type, title, headline, subtitle, t_reply, g_ble_reply_kind);
+    }
     g_power.recordActivity(t_reply, lyra::WakeReason::Voice);
 
     if (g_ble_reply_adpcm_buf != nullptr && g_ble_reply_adpcm_len >= 4) {
@@ -1235,7 +1292,9 @@ bool processBleRelayVoiceTurn(const uint8_t* adpcm_data,
 
     uint64_t t_done = g_system_hal.millis();
     g_ui.setSpeaking(false, t_done);
+    g_ui.refreshCardTimeout(t_done);
     g_power.recordActivity(t_done, lyra::WakeReason::Voice);
+    g_last_boot_release_ms = t_done;
     g_logger.info("BLE_VOICE",
                   "BLE 5G reply complete mode=" + g_ble_reply_mode + " rx_adpcm="
                       + std::to_string(g_ble_reply_adpcm_len));
@@ -1290,6 +1349,8 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
         "X-Lyra-Card-Sub",
         "X-Lyra-Card-Headline",
         "X-Lyra-Card-Subtitle",
+        "X-Lyra-Timer-Sec",
+        "X-Lyra-Timer-Label",
         "X-Lyra-Transcript",
         "X-Lyra-Reply",
     };
@@ -1325,7 +1386,7 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
         if (LYRA_BRIDGE_AUTH_TOKEN[0] != '\0') {
             http.addHeader("X-Lyra-Token", LYRA_BRIDGE_AUTH_TOKEN);
         }
-        http.collectHeaders(kCollectHeaders, 9);
+        http.collectHeaders(kCollectHeaders, 11);
 
         g_logger.info("VOICE",
                       "Posting " + std::to_string(adpcm_bytes) + " IMA-ADPCM bytes ("
@@ -1340,11 +1401,13 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
             g_bridge_online        = true;
             g_bridge_via_tailscale = https;
 
-            std::string mode_str   = http.header("X-Lyra-Mode").c_str();
-            std::string card_kind  = http.header("X-Lyra-Card-Kind").c_str();
-            std::string card_title = http.header("X-Lyra-Card-Title").c_str();
-            std::string card_hl    = http.header("X-Lyra-Card-Value").c_str();
-            std::string card_sub   = http.header("X-Lyra-Card-Sub").c_str();
+            std::string mode_str    = http.header("X-Lyra-Mode").c_str();
+            std::string card_kind   = http.header("X-Lyra-Card-Kind").c_str();
+            std::string card_title  = http.header("X-Lyra-Card-Title").c_str();
+            std::string card_hl     = http.header("X-Lyra-Card-Value").c_str();
+            std::string card_sub    = http.header("X-Lyra-Card-Sub").c_str();
+            int         timer_sec   = parseSignedIntHeader(http.header("X-Lyra-Timer-Sec").c_str());
+            std::string timer_label = http.header("X-Lyra-Timer-Label").c_str();
             if (card_hl.empty()) card_hl = http.header("X-Lyra-Card-Headline").c_str();
             if (card_sub.empty()) card_sub = http.header("X-Lyra-Card-Subtitle").c_str();
             std::string transcript = http.header("X-Lyra-Transcript").c_str();
@@ -1407,12 +1470,21 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
 
             uint64_t t_reply = g_system_hal.millis();
             g_ui.setSpeaking(true, t_reply);
-            g_ui.showCard(card_type, card_title, card_hl, card_sub, t_reply, card_kind);
+            if (timer_sec > 0) {
+                std::string tlabel = timer_label.empty() ? card_sub : timer_label;
+                g_ui.startTimer(static_cast<uint32_t>(timer_sec), tlabel, t_reply, /*show_card=*/true);
+            } else {
+                if (timer_sec < 0) {
+                    g_ui.cancelTimer(t_reply);
+                }
+                g_ui.showCard(card_type, card_title, card_hl, card_sub, t_reply, card_kind);
+            }
             g_power.recordActivity(t_reply, lyra::WakeReason::Voice);
 
             g_logger.info("VOICE",
                           "Reply OK via " + std::string(https ? "Tailscale" : "LAN")
                               + " mode=" + mode_str + " kind=" + card_kind
+                              + " timer_sec=" + std::to_string(timer_sec)
                               + " pcm_bytes=" + std::to_string(bytes_read)
                               + " transcript=\"" + transcript + "\"");
 
@@ -1426,7 +1498,9 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
 
             uint64_t t_done = g_system_hal.millis();
             g_ui.setSpeaking(false, t_done);
+            g_ui.refreshCardTimeout(t_done);
             g_power.recordActivity(t_done, lyra::WakeReason::Voice);
+            g_last_boot_release_ms = t_done;
             return;
         }
 
@@ -1751,6 +1825,8 @@ void setup() {
                 "X-Lyra-Card-Sub",
                 "X-Lyra-Card-Headline",
                 "X-Lyra-Card-Subtitle",
+                "X-Lyra-Timer-Sec",
+                "X-Lyra-Timer-Label",
                 "X-Lyra-Transcript",
                 "X-Lyra-Reply",
             };
@@ -1788,7 +1864,7 @@ void setup() {
                 if (LYRA_BRIDGE_AUTH_TOKEN[0] != '\0') {
                     http.addHeader("X-Lyra-Token", LYRA_BRIDGE_AUTH_TOKEN);
                 }
-                http.collectHeaders(kQueryHeaders, 9);
+                http.collectHeaders(kQueryHeaders, 11);
 
                 int code   = http.POST(adpcm_buf, encoded_bytes);
                 final_code = code;
@@ -1797,11 +1873,13 @@ void setup() {
                     g_bridge_via_tailscale = https;
                     via                    = https ? "tailscale" : "lan";
 
-                    std::string mode_str   = http.header("X-Lyra-Mode").c_str();
-                    std::string card_kind  = http.header("X-Lyra-Card-Kind").c_str();
-                    std::string card_title = http.header("X-Lyra-Card-Title").c_str();
-                    std::string card_val   = http.header("X-Lyra-Card-Value").c_str();
-                    std::string card_sub   = http.header("X-Lyra-Card-Sub").c_str();
+                    std::string mode_str    = http.header("X-Lyra-Mode").c_str();
+                    std::string card_kind   = http.header("X-Lyra-Card-Kind").c_str();
+                    std::string card_title  = http.header("X-Lyra-Card-Title").c_str();
+                    std::string card_val    = http.header("X-Lyra-Card-Value").c_str();
+                    std::string card_sub    = http.header("X-Lyra-Card-Sub").c_str();
+                    int         timer_sec   = parseSignedIntHeader(http.header("X-Lyra-Timer-Sec").c_str());
+                    std::string timer_label = http.header("X-Lyra-Timer-Label").c_str();
                     if (card_val.empty()) card_val = http.header("X-Lyra-Card-Headline").c_str();
                     if (card_sub.empty()) card_sub = http.header("X-Lyra-Card-Subtitle").c_str();
 
@@ -1852,7 +1930,15 @@ void setup() {
                     }
                     uint64_t t_reply = g_system_hal.millis();
                     g_ui.setSpeaking(!silent, t_reply);
-                    g_ui.showCard(ctype, card_title, card_val, card_sub, t_reply, card_kind);
+                    if (timer_sec > 0) {
+                        std::string tlabel = timer_label.empty() ? card_sub : timer_label;
+                        g_ui.startTimer(static_cast<uint32_t>(timer_sec), tlabel, t_reply, /*show_card=*/true);
+                    } else {
+                        if (timer_sec < 0) {
+                            g_ui.cancelTimer(t_reply);
+                        }
+                        g_ui.showCard(ctype, card_title, card_val, card_sub, t_reply, card_kind);
+                    }
                     g_power.recordActivity(t_reply, lyra::WakeReason::UsbCommand);
 
                     if (reply_buf != nullptr) {
@@ -1863,6 +1949,7 @@ void setup() {
                         free(reply_buf);
                         uint64_t t_done = g_system_hal.millis();
                         g_ui.setSpeaking(false, t_done);
+                        g_ui.refreshCardTimeout(t_done);
                         g_power.recordActivity(t_done, lyra::WakeReason::UsbCommand);
                     }
                     ok = true;
@@ -1873,7 +1960,8 @@ void setup() {
             }
             if (adpcm_buf != nullptr) free(adpcm_buf);
 
-            const lyra::VisualCard& vc = g_ui.currentCard();
+            const lyra::VisualCard& vc  = g_ui.currentCard();
+            const lyra::TimerState& tmr = g_ui.timerState();
             std::string out = std::string("{\"type\":\"voice_query\",\"ok\":")
                               + (ok ? "true" : "false")
                               + ",\"code\":" + std::to_string(final_code)
@@ -1884,6 +1972,10 @@ void setup() {
                               + ",\"card_title\":" + lyra::json::quote(vc.visible ? vc.title : std::string())
                               + ",\"card_value\":" + lyra::json::quote(vc.visible ? vc.headline : std::string())
                               + ",\"card_subtitle\":" + lyra::json::quote(vc.visible ? vc.subtitle : std::string())
+                              + ",\"timer_active\":" + (tmr.active ? "true" : "false")
+                              + ",\"timer_ringing\":" + (tmr.ringing ? "true" : "false")
+                              + ",\"timer_remaining_sec\":" + std::to_string(tmr.active ? tmr.remaining_sec : 0U)
+                              + ",\"timer_label\":" + lyra::json::quote(tmr.active ? tmr.label : std::string())
                               + ",\"rx_bytes\":" + std::to_string(rx_bytes) + "}";
             g_usb_transport.writeLine(out);
             return;
@@ -1958,6 +2050,19 @@ void setup() {
     g_system_hal.getWifiStatus(wifi_ok, ssid, rssi);
     g_battery.poll(now);
     g_display_hal.setOverlayTelemetry(g_battery.state().percentage, g_battery.state().present, ssid);
+
+    // Wire native on-device hardware timer hooks (sleep inhibit, wake on expiry, ES8311 alarm chime!)
+    g_ui.setOnTimerActivityChanged([](bool busy) {
+        g_power.setSleepInhibited(busy, g_system_hal.millis());
+    });
+    g_ui.setOnTimerExpired([]() {
+        uint64_t t_exp = g_system_hal.millis();
+        g_power.wake(t_exp, lyra::WakeReason::AntigravityPush);
+        g_protocol.broadcastTelemetry();
+    });
+    g_ui.setOnTimerChime([]() {
+        g_audio_hal.playTimerAlarmChime();
+    });
 
     // Wire audio lip-sync visemes directly into Lyra Memoji UI
     g_audio.setOnVisemeChanged([](lyra::MouthViseme viseme, float /*rms*/) {
@@ -2121,7 +2226,7 @@ void loop() {
             int32_t dx = static_cast<int32_t>(tx[0]) - 233;
             int32_t dy = static_cast<int32_t>(ty[0]) - 233;
             bool    in_center_zone = (dx * dx + dy * dy) <= (175 * 175);
-            if (!in_center_zone && !g_power.isSleeping()) {
+            if (!in_center_zone && !g_power.isSleeping() && !g_ui.timerState().ringing) {
                 // Ignore accidental palm/finger bezel edge touches while awake
             } else {
                 g_last_touch_ms = now;
@@ -2162,7 +2267,8 @@ void loop() {
         }
     }
 
-    // 6. Power auto-sleep & UI PiP auto-return countdown ticks
+    // 6. Power auto-sleep & UI PiP / native hardware timer ticks (always use fresh wall time!)
+    now = g_system_hal.millis();
     g_power.tick(now);
     g_ui.tick(now);
 

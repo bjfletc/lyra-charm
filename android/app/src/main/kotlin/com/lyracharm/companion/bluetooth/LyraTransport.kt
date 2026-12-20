@@ -1381,7 +1381,9 @@ class AndroidBleTransport(
                     headline = result.headline,
                     subtitle = result.subtitle,
                     bytes = result.replyAdpcm.size,
-                    codec = "ima_adpcm"
+                    codec = "ima_adpcm",
+                    timerSec = result.timerSec,
+                    timerLabel = result.timerLabel
                 )
             )
             if (result.replyAdpcm.isNotEmpty()) {

@@ -61,8 +61,8 @@ Hold your Lyra Charm facing the **FRONT AMOLED screen** with the **USB-C port on
 | Control | Location (Front View) | Action | What It Does |
 | :--- | :--- | :--- | :--- |
 | **`BOOT` Button (Talk)** | Lower-Right (~4 o'clock) | **Hold ≥ 0.3s** | Plays listening chime, shows `LISTENING...` with live `MM:SS` timer — supports **up to 5 minutes (300 seconds)** of continuous push-and-hold voice recording (`16 kHz` mono compressed on the fly with **4-bit IMA-ADPCM** into 8 MB OPI PSRAM); release to send and hear Lyra reply |
-| **`BOOT` Button** | Lower-Right (~4 o'clock) | **Quick Tap** | Wakes display from dormant sleep or dismisses an active PiP answer card early |
-| **AMOLED Touchscreen** | Center Face | **Single Tap** | Cycles brain modes (**Local Gemma** → **Gemini AI Pro** → **Antigravity**), wakes from sleep, or dismisses an active PiP card |
+| **`BOOT` Button** | Lower-Right (~4 o'clock) | **Quick Tap** | Wakes display from dormant sleep, dismisses an active PiP card early (keeping any active hardware timer ticking in the background), or silences a ringing **`TIMER DONE!`** chime |
+| **AMOLED Touchscreen** | Center Face | **Single Tap** | Cycles brain modes (**Local Gemma** → **Gemini AI Pro** → **Antigravity**), wakes from sleep, dismisses an active PiP card, or silences a ringing **`TIMER DONE!`** chime *(active timers keep running in the background with a live countdown badge on Lyra's avatar and chime directly on the ES8311 speaker at `0:00`)* |
 | **`PWR` Button (Power)** | Upper-Right (~2 o'clock) | **Hold ~2s (when off)** | Powers on from battery |
 | **`PWR` Button (Power)** | Upper-Right (~2 o'clock) | **Hold ~6s (when on)** | Full hardware power-off via the AXP2101 PMU *(you can also trigger remote hardware **Shutdown** from the Desktop or Android companion app to save battery overnight!)* |
 | **USB-C Port** | Left Edge (9 o'clock) | Plug in cable | Charges the 320mAh LiPo battery, flashes firmware (`/dev/ttyACM0`), and links to **Lyra Charm Manager** |

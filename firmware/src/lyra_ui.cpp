@@ -1,6 +1,7 @@
 #include "lyra_ui.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 
 namespace lyra {
@@ -107,6 +108,26 @@ bool parseCardType(const std::string& str, CardType& out) {
     return false;
 }
 
+std::string formatTimerDuration(uint32_t seconds) {
+    char buf[24];
+    if (seconds >= 3600U) {
+        uint32_t h = seconds / 3600U;
+        uint32_t m = (seconds % 3600U) / 60U;
+        uint32_t s = seconds % 60U;
+        std::snprintf(buf, sizeof(buf), "%u:%02u:%02u",
+                      static_cast<unsigned>(h),
+                      static_cast<unsigned>(m),
+                      static_cast<unsigned>(s));
+    } else {
+        uint32_t m = seconds / 60U;
+        uint32_t s = seconds % 60U;
+        std::snprintf(buf, sizeof(buf), "%u:%02u",
+                      static_cast<unsigned>(m),
+                      static_cast<unsigned>(s));
+    }
+    return std::string(buf);
+}
+
 LyraUi::LyraUi(IDisplayHal& display, LyraLogger* logger)
     : display_(display), logger_(logger) {}
 
@@ -201,18 +222,30 @@ void LyraUi::setMouthViseme(MouthViseme viseme) {
 }
 
 void LyraUi::setSpeaking(bool speaking, uint64_t now_ms) {
-    bool was_speaking = speaking_;
-    speaking_         = speaking;
+    speaking_ = speaking;
 
     if (card_.visible) {
-        if (speaking_) {
-            // Post-speech timer pauses and never expires while Lyra is speaking.
+        if (speaking_ || isRunningTimerCard()) {
+            // Post-speech timer pauses while Lyra speaks or while showing an active countdown timer.
             countdown_running_ = false;
-        } else if (was_speaking || !countdown_running_) {
+        } else {
+            // Always start a fresh full card_timeout_sec window once speech finishes!
             countdown_start_ms_ = now_ms;
             countdown_running_  = true;
         }
     }
+}
+
+void LyraUi::refreshCardTimeout(uint64_t now_ms) {
+    if (!card_.visible) {
+        return;
+    }
+    if (speaking_ || isRunningTimerCard()) {
+        countdown_running_ = false;
+        return;
+    }
+    countdown_start_ms_ = now_ms;
+    countdown_running_  = true;
 }
 
 void LyraUi::setCardTimeoutSec(uint32_t sec) {
@@ -236,7 +269,7 @@ void LyraUi::showCard(CardType type,
     card_.visible  = (type != CardType::None);
 
     if (card_.visible) {
-        if (speaking_) {
+        if (speaking_ || isRunningTimerCard()) {
             countdown_running_ = false;
         } else {
             countdown_start_ms_ = now_ms;
@@ -249,7 +282,104 @@ void LyraUi::showCard(CardType type,
     render();
 }
 
+void LyraUi::notifyTimerActivity() {
+    bool busy = isTimerBusy();
+    if (busy != last_timer_busy_notified_) {
+        last_timer_busy_notified_ = busy;
+        if (on_timer_activity_changed_) {
+            on_timer_activity_changed_(busy);
+        }
+    }
+}
+
+void LyraUi::startTimer(uint32_t seconds,
+                        const std::string& label,
+                        uint64_t now_ms,
+                        bool show_card) {
+    if (seconds == 0) {
+        seconds = 1;
+    } else if (seconds > 86400U) {
+        seconds = 86400U;
+    }
+    std::string clean_label = label;
+    while (!clean_label.empty() && clean_label.front() == ' ') clean_label.erase(clean_label.begin());
+    while (!clean_label.empty() && clean_label.back() == ' ') clean_label.pop_back();
+    if (clean_label.empty()) {
+        clean_label = "Timer";
+    } else if (clean_label.size() > 24) {
+        clean_label = clean_label.substr(0, 24);
+    }
+
+    timer_.active        = true;
+    timer_.ringing       = false;
+    timer_.total_sec     = seconds;
+    timer_.remaining_sec = seconds;
+    timer_.label         = clean_label;
+    timer_end_ms_        = now_ms + static_cast<uint64_t>(seconds) * 1000ULL;
+    timer_ring_start_ms_ = 0;
+    timer_chimes_played_ = 0;
+    timer_next_chime_ms_ = 0;
+
+    notifyTimerActivity();
+
+    if (logger_ != nullptr) {
+        logger_->info("TIMER",
+                      "Started native hardware timer (" + formatTimerDuration(seconds) + ", label="
+                          + clean_label + ")");
+    }
+
+    if (show_card) {
+        std::string sub = (clean_label == "Timer") ? "Running on Charm" : clean_label;
+        showCard(CardType::Timer, "Timer", formatTimerDuration(seconds), sub, now_ms, "timer");
+    } else {
+        render();
+    }
+}
+
+void LyraUi::cancelTimer(uint64_t /*now_ms*/) {
+    bool had_timer = isTimerBusy();
+    timer_               = TimerState{};
+    timer_end_ms_        = 0;
+    timer_ring_start_ms_ = 0;
+    timer_chimes_played_ = 0;
+    timer_next_chime_ms_ = 0;
+
+    if (card_.visible && card_.type == CardType::Timer) {
+        card_              = VisualCard{};
+        countdown_running_ = false;
+    }
+    notifyTimerActivity();
+    if (had_timer && logger_ != nullptr) {
+        logger_->info("TIMER", "Canceled native hardware timer");
+    }
+    render();
+}
+
+void LyraUi::stopRingingTimer() {
+    if (!timer_.ringing) {
+        return;
+    }
+    timer_               = TimerState{};
+    timer_end_ms_        = 0;
+    timer_ring_start_ms_ = 0;
+    timer_chimes_played_ = 0;
+    timer_next_chime_ms_ = 0;
+    if (card_.visible && card_.type == CardType::Timer) {
+        card_              = VisualCard{};
+        countdown_running_ = false;
+    }
+    notifyTimerActivity();
+    if (logger_ != nullptr) {
+        logger_->info("TIMER", "Stopped ringing timer alert");
+    }
+    render();
+}
+
 void LyraUi::dismissCard() {
+    if (timer_.ringing) {
+        stopRingingTimer();
+        return;
+    }
     if (!card_.visible) {
         return;
     }
@@ -262,6 +392,10 @@ void LyraUi::dismissCard() {
 }
 
 bool LyraUi::onScreenTap() {
+    if (timer_.ringing) {
+        stopRingingTimer();
+        return true;
+    }
     if (card_.visible) {
         dismissCard();
         return true;
@@ -270,6 +404,10 @@ bool LyraUi::onScreenTap() {
 }
 
 bool LyraUi::onSideButton() {
+    if (timer_.ringing) {
+        stopRingingTimer();
+        return true;
+    }
     if (card_.visible) {
         dismissCard();
         return true;
@@ -278,10 +416,65 @@ bool LyraUi::onSideButton() {
 }
 
 void LyraUi::tick(uint64_t now_ms) {
+    // 1. Native hardware countdown timer tick (runs in foreground OR background!)
+    if (timer_.active && !timer_.ringing) {
+        if (now_ms >= timer_end_ms_) {
+            timer_.remaining_sec = 0;
+            timer_.ringing       = true;
+            timer_ring_start_ms_ = now_ms;
+            timer_chimes_played_ = 0;
+            timer_next_chime_ms_ = now_ms;
+
+            std::string sub = timer_.label.empty() ? "Tap to stop" : (timer_.label + " - Tap to stop");
+            card_.type         = CardType::Timer;
+            card_.kind         = "timer";
+            card_.title        = "Timer Done!";
+            card_.headline     = "0:00";
+            card_.subtitle     = sub;
+            card_.visible      = true;
+            countdown_running_ = false;
+
+            if (logger_ != nullptr) {
+                logger_->info("TIMER", "Native timer expired! (" + timer_.label + ")");
+            }
+            render();
+            if (on_timer_expired_) {
+                on_timer_expired_();
+            }
+        } else {
+            uint64_t rem_ms = timer_end_ms_ - now_ms;
+            uint32_t rem_s  = static_cast<uint32_t>((rem_ms + 999ULL) / 1000ULL);
+            if (rem_s != timer_.remaining_sec) {
+                timer_.remaining_sec = rem_s;
+                if (card_.visible && card_.type == CardType::Timer) {
+                    card_.headline = formatTimerDuration(rem_s);
+                }
+                render();
+            }
+        }
+    }
+
+    // 2. Ringing timer chime cycles (3 melodic chimes spaced ~2.5s apart; auto-clear after ~15s)
+    if (timer_.ringing) {
+        if (timer_chimes_played_ < 3 && now_ms >= timer_next_chime_ms_) {
+            ++timer_chimes_played_;
+            timer_next_chime_ms_ = now_ms + 2500ULL;
+            if (on_timer_chime_) {
+                on_timer_chime_();
+            }
+        }
+        if (timer_chimes_played_ >= 3 && now_ms >= timer_ring_start_ms_
+            && (now_ms - timer_ring_start_ms_) >= 15000ULL) {
+            stopRingingTimer();
+        }
+        return;
+    }
+
+    // 3. Standard PiP card auto-return countdown (never auto-dismisses an active running Timer card!)
     if (!card_.visible) {
         return;
     }
-    if (speaking_) {
+    if (speaking_ || isRunningTimerCard()) {
         countdown_running_ = false;
         return;
     }
@@ -301,7 +494,7 @@ uint64_t LyraUi::cardRemainingMs(uint64_t now_ms) const {
         return 0;
     }
     uint64_t timeout_ms = static_cast<uint64_t>(card_timeout_sec_) * 1000ULL;
-    if (speaking_ || !countdown_running_) {
+    if (speaking_ || isRunningTimerCard() || !countdown_running_) {
         return timeout_ms;
     }
     if (now_ms <= countdown_start_ms_) {
@@ -327,6 +520,10 @@ DisplayFrameState LyraUi::buildFrameSnapshot() const {
     frame.display_on          = display_.isDisplayOn();
     frame.mode_available      = isModeAvailable(mode_);
     frame.unavailable_label   = modeUnavailableReason(mode_);
+    frame.timer_active        = timer_.active;
+    frame.timer_ringing       = timer_.ringing;
+    frame.timer_remaining_sec = timer_.remaining_sec;
+    frame.timer_label         = timer_.label;
     return frame;
 }
 

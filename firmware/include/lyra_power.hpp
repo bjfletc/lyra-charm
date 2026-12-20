@@ -51,6 +51,8 @@ public:
     void recordActivity(uint64_t now_ms, WakeReason source = WakeReason::Touch);
     void wake(uint64_t now_ms, WakeReason reason);
     void sleepNow(uint64_t now_ms);
+    void setSleepInhibited(bool inhibited, uint64_t now_ms = 0);
+    bool isSleepInhibited() const { return sleep_inhibited_; }
 
     // Hardware & push event helpers
     void onButtonPress(bool is_boot_button, uint64_t now_ms);
@@ -78,6 +80,7 @@ private:
     uint32_t            sleep_timeout_sec_     = config::DEFAULT_SLEEP_TIMEOUT_SEC;
     uint8_t             active_brightness_pct_ = config::DEFAULT_BRIGHTNESS_PCT;
     uint64_t            last_activity_ms_      = 0;
+    bool                sleep_inhibited_       = false;
     StateChangeCallback on_state_changed_;
 };
 

@@ -53,8 +53,12 @@ struct DisplayFrameState {
     std::string card_subtitle;
     uint8_t     brightness_pct    = config::DEFAULT_BRIGHTNESS_PCT;
     bool        display_on        = true;
-    bool        mode_available    = true;
+    bool        mode_available      = true;
     std::string unavailable_label;
+    bool        timer_active        = false;
+    bool        timer_ringing       = false;
+    uint32_t    timer_remaining_sec = 0;
+    std::string timer_label;
 };
 
 // ---------------------------------------------------------------------------
@@ -301,7 +305,11 @@ public:
                                  || (frame.card_subtitle != last_frame_.card_subtitle)
                                  || (frame.font_style != last_frame_.font_style)
                                  || (frame.mode_available != last_frame_.mode_available)
-                                 || (frame.unavailable_label != last_frame_.unavailable_label);
+                                 || (frame.unavailable_label != last_frame_.unavailable_label)
+                                 || (frame.timer_active != last_frame_.timer_active)
+                                 || (frame.timer_ringing != last_frame_.timer_ringing)
+                                 || (frame.timer_remaining_sec != last_frame_.timer_remaining_sec)
+                                 || (frame.timer_label != last_frame_.timer_label);
         if (!structural_change) {
             return;
         }
@@ -509,7 +517,34 @@ private:
             drawHeaderStatus(target);
             target->draw16bitRGBBitmap(133, 126, const_cast<uint16_t*>(avatar), bitmaps::AVATAR_W, bitmaps::AVATAR_H);
             target->drawCircle(cx, 226, 102, primary);
-            if (!frame.mode_available) {
+            if (frame.timer_active && !frame.timer_ringing) {
+                // Live background hardware countdown pill cleanly inside the 466x466 circle
+                char tbuf[24];
+                if (frame.timer_remaining_sec >= 3600U) {
+                    uint32_t h = frame.timer_remaining_sec / 3600U;
+                    uint32_t m = (frame.timer_remaining_sec % 3600U) / 60U;
+                    uint32_t s = frame.timer_remaining_sec % 60U;
+                    std::snprintf(tbuf, sizeof(tbuf), "%u:%02u:%02u",
+                                  static_cast<unsigned>(h),
+                                  static_cast<unsigned>(m),
+                                  static_cast<unsigned>(s));
+                } else {
+                    uint32_t m = frame.timer_remaining_sec / 60U;
+                    uint32_t s = frame.timer_remaining_sec % 60U;
+                    std::snprintf(tbuf, sizeof(tbuf), "%u:%02u",
+                                  static_cast<unsigned>(m),
+                                  static_cast<unsigned>(s));
+                }
+                std::string pill = std::string("TIMER ") + tbuf;
+                target->fillRoundRect(114, 326, 238, 28, 14, 0x0907);
+                target->drawRoundRect(114, 326, 238, 28, 14, 0xFD20);
+                target->setTextColor(0xFFE0);
+                target->setTextSize(2);
+                int16_t px = static_cast<int16_t>(233 - (static_cast<int>(pill.size()) * 6));
+                if (px < 126) px = 126;
+                target->setCursor(px, 333);
+                target->print(pill.c_str());
+            } else if (!frame.mode_available) {
                 std::string reason = frame.unavailable_label.empty() ? "UNAVAILABLE" : frame.unavailable_label;
                 if (reason.size() > 20) reason = reason.substr(0, 20);
                 target->fillRoundRect(112, 330, 242, 24, 12, 0x18E3);
@@ -525,6 +560,7 @@ private:
             // Glanceable Picture-in-Picture visual card tuned for the 466x466 circular AMOLED
             const bool is_weather = (frame.card_type == "weather" || frame.card_type == "weather_moon");
             const bool is_timer   = (frame.card_type == "timer");
+            const bool is_ringing = is_timer && frame.timer_ringing;
             const bool is_fact    = (frame.card_type == "fact" || frame.card_type == "inches");
 
             uint16_t    card_border = primary;
@@ -537,6 +573,11 @@ private:
                 card_accent = 0xFFE0;  // Warm solar gold
                 card_bg     = 0x0908;  // Deep midnight sky
                 card_header = "WEATHER LIVE";
+            } else if (is_ringing) {
+                card_border = 0xFFE0;  // Bold bright gold alert border
+                card_accent = 0xFFE0;
+                card_bg     = 0x3040;  // Deep warm amber-crimson glow
+                card_header = "TIMER DONE!";
             } else if (is_timer) {
                 card_border = 0x269D;  // Crisp cyan-aqua timer border
                 card_accent = 0xFD20;  // Warm amber accent
@@ -628,8 +669,14 @@ private:
 
             target->setTextColor(0x8430);
             target->setTextSize(1);
-            target->setCursor(149, 308);
-            target->print("TAP SCREEN OR BOOT TO RETURN");
+            const char* footer_hint = is_ringing
+                                          ? "TAP SCREEN OR BOOT TO STOP"
+                                          : (is_timer && frame.timer_active)
+                                                ? "TAP TO HIDE - RUNS IN BG"
+                                                : "TAP SCREEN OR BOOT TO RETURN";
+            int16_t fx = static_cast<int16_t>(233 - (static_cast<int>(strlen(footer_hint)) * 3));
+            target->setCursor(fx < 90 ? 90 : fx, 308);
+            target->print(footer_hint);
         }
 
         // Bottom mode pill
@@ -795,6 +842,48 @@ public:
         }
 
         // Flush silence tail to avoid speaker click
+        memset(stereo_buf, 0, sizeof(stereo_buf));
+        size_t written = 0;
+        i2s_write(I2S_NUM_0, stereo_buf, sizeof(stereo_buf), &written, pdMS_TO_TICKS(50));
+    }
+
+    // Plays a bright, unmistakable 4-note melodic timer alarm arpeggio directly on the ES8311 speaker
+    void playTimerAlarmChime() {
+        if (!spk_ready_ || !i2s_ready_) return;
+        digitalWrite(config::hw::PIN_AUDIO_PA_ENABLE, HIGH);
+        constexpr uint32_t sr         = config::hw::AUDIO_SAMPLE_RATE_HZ;
+        static constexpr float kNotes[] = {587.33f, 739.99f, 880.00f, 1174.66f};  // D5-F#5-A5-D6 bright chime
+        constexpr size_t   kNoteCount = sizeof(kNotes) / sizeof(kNotes[0]);
+        constexpr size_t   kNoteSamples = (sr * 135U) / 1000U;  // 135ms per note (~540ms total)
+        int16_t            stereo_buf[64 * 2];
+
+        for (size_t n = 0; n < kNoteCount; ++n) {
+            float  freq = kNotes[n];
+            size_t pos  = 0;
+            while (pos < kNoteSamples) {
+                size_t chunk = (kNoteSamples - pos > 64U) ? 64U : (kNoteSamples - pos);
+                for (size_t i = 0; i < chunk; ++i) {
+                    size_t idx = pos + i;
+                    float  t   = static_cast<float>(idx) / static_cast<float>(sr);
+                    float  env = (idx < 80U) ? (static_cast<float>(idx) / 80.0f)
+                                             : expf(-6.5f * t);
+                    if (kNoteSamples > 160U && idx > kNoteSamples - 160U) {
+                        env *= static_cast<float>(kNoteSamples - idx) / 160.0f;
+                    }
+                    float s = 0.78f * sinf(2.0f * 3.14159265f * freq * t)
+                              + 0.22f * sinf(2.0f * 3.14159265f * (freq * 2.0f) * t);
+                    int32_t val = static_cast<int32_t>(s * env * 15500.0f);
+                    if (val > 32767) val = 32767;
+                    if (val < -32768) val = -32768;
+                    int16_t v           = static_cast<int16_t>(val);
+                    stereo_buf[i * 2]     = v;
+                    stereo_buf[i * 2 + 1] = v;
+                }
+                size_t written = 0;
+                i2s_write(I2S_NUM_0, stereo_buf, chunk * 2 * sizeof(int16_t), &written, pdMS_TO_TICKS(50));
+                pos += chunk;
+            }
+        }
         memset(stereo_buf, 0, sizeof(stereo_buf));
         size_t written = 0;
         i2s_write(I2S_NUM_0, stereo_buf, sizeof(stereo_buf), &written, pdMS_TO_TICKS(50));

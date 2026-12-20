@@ -117,6 +117,10 @@ data class LyraStatus(
     @SerialName("card_title") val cardTitle: String = "",
     @SerialName("card_value") val cardValue: String = "",
     @SerialName("card_subtitle") val cardSubtitle: String = "",
+    @SerialName("timer_active") val timerActive: Boolean = false,
+    @SerialName("timer_ringing") val timerRinging: Boolean = false,
+    @SerialName("timer_remaining_sec") val timerRemainingSec: Int = 0,
+    @SerialName("timer_label") val timerLabel: String = "",
     val colors: ModeColors = ModeColors()
 ) {
     val modeEnum: LyraMode get() = LyraMode.fromWire(activeMode)
@@ -165,6 +169,11 @@ sealed interface LyraCommand {
         val antigravity: Boolean,
         val via: String = "5G BLE"
     ) : LyraCommand
+    data class StartTimer(
+        val seconds: Int,
+        val label: String = "Timer"
+    ) : LyraCommand
+    data object CancelTimer : LyraCommand
     data class VoiceReply(
         val id: Int,
         val mode: String,
@@ -173,7 +182,9 @@ sealed interface LyraCommand {
         val headline: String,
         val subtitle: String,
         val bytes: Int,
-        val codec: String = "ima_adpcm"
+        val codec: String = "ima_adpcm",
+        val timerSec: Int = 0,
+        val timerLabel: String = ""
     ) : LyraCommand
     data class VoiceReplyEnd(
         val id: Int,
@@ -292,6 +303,16 @@ object LyraProtocol {
                 put("antigravity", command.antigravity)
                 put("via", command.via)
             }
+            is LyraCommand.StartTimer -> buildJsonObject {
+                put("cmd", "start_timer")
+                put("seconds", command.seconds)
+                if (command.label.isNotBlank()) {
+                    put("label", command.label)
+                }
+            }
+            LyraCommand.CancelTimer -> buildJsonObject {
+                put("cmd", "cancel_timer")
+            }
             is LyraCommand.VoiceReply -> buildJsonObject {
                 put("cmd", "voice_reply")
                 put("id", command.id)
@@ -302,6 +323,12 @@ object LyraProtocol {
                 put("subtitle", command.subtitle)
                 put("bytes", command.bytes)
                 put("codec", command.codec)
+                if (command.timerSec != 0) {
+                    put("timer_sec", command.timerSec)
+                    if (command.timerLabel.isNotBlank()) {
+                        put("timer_label", command.timerLabel)
+                    }
+                }
             }
             is LyraCommand.VoiceReplyEnd -> buildJsonObject {
                 put("cmd", "voice_reply_end")

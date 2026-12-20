@@ -187,4 +187,53 @@ class LyraProtocolTest {
         assertEquals("2:00", st.cardValue)
         assertEquals("tea", st.cardSubtitle)
     }
+
+    @Test
+    fun encodeNativeTimerCommandsAndVoiceReplyTimerFields() {
+        val voiceReplyTimer = LyraProtocol.encodeCommand(
+            LyraCommand.VoiceReply(
+                id = 9,
+                mode = "gemma",
+                kind = "timer",
+                title = "Timer Set",
+                headline = "0:30",
+                subtitle = "tea",
+                bytes = 640,
+                timerSec = 30,
+                timerLabel = "tea"
+            )
+        )
+        val vrtObj = Json.parseToJsonElement(voiceReplyTimer.trim()).jsonObject
+        assertEquals("voice_reply", vrtObj["cmd"]?.jsonPrimitive?.content)
+        assertEquals(30, vrtObj["timer_sec"]?.jsonPrimitive?.int)
+        assertEquals("tea", vrtObj["timer_label"]?.jsonPrimitive?.content)
+
+        val startTimer = LyraProtocol.encodeCommand(LyraCommand.StartTimer(seconds = 45, label = "pasta"))
+        val startObj = Json.parseToJsonElement(startTimer.trim()).jsonObject
+        assertEquals("start_timer", startObj["cmd"]?.jsonPrimitive?.content)
+        assertEquals(45, startObj["seconds"]?.jsonPrimitive?.int)
+        assertEquals("pasta", startObj["label"]?.jsonPrimitive?.content)
+
+        val cancelTimer = LyraProtocol.encodeCommand(LyraCommand.CancelTimer)
+        val cancelObj = Json.parseToJsonElement(cancelTimer.trim()).jsonObject
+        assertEquals("cancel_timer", cancelObj["cmd"]?.jsonPrimitive?.content)
+
+        val timerStatusJson = """
+            {
+              "type": "status",
+              "active_mode": "gemma",
+              "timer_active": true,
+              "timer_ringing": false,
+              "timer_remaining_sec": 18,
+              "timer_label": "tea"
+            }
+        """.trimIndent()
+        val decoded = LyraProtocol.decodeResponse(timerStatusJson)
+        assertTrue(decoded is LyraResponse.Status)
+        val st = (decoded as LyraResponse.Status).status
+        assertTrue(st.timerActive)
+        assertFalse(st.timerRinging)
+        assertEquals(18, st.timerRemainingSec)
+        assertEquals("tea", st.timerLabel)
+    }
 }

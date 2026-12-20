@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "lyra_assets.hpp"
@@ -43,6 +44,16 @@ struct VisualCard {
     std::string subtitle;
     bool        visible  = false;
 };
+
+struct TimerState {
+    bool        active        = false;
+    bool        ringing       = false;
+    uint32_t    total_sec     = 0;
+    uint32_t    remaining_sec = 0;
+    std::string label;
+};
+
+std::string formatTimerDuration(uint32_t seconds);
 
 struct ModeColors {
     std::string gemma       = config::theme::MODE_GEMMA_PRIMARY;
@@ -106,9 +117,26 @@ public:
                   const std::string& subtitle,
                   uint64_t now_ms,
                   const std::string& kind_override = "");
+    void refreshCardTimeout(uint64_t now_ms);
     void dismissCard();
     bool onScreenTap();
     bool onSideButton();
+
+    // Native on-device hardware countdown timer
+    void              startTimer(uint32_t seconds,
+                                 const std::string& label,
+                                 uint64_t now_ms,
+                                 bool show_card = true);
+    void              cancelTimer(uint64_t now_ms = 0);
+    void              stopRingingTimer();
+    const TimerState& timerState() const { return timer_; }
+    bool              isTimerBusy() const { return timer_.active || timer_.ringing; }
+
+    void setOnTimerExpired(std::function<void()> cb) { on_timer_expired_ = std::move(cb); }
+    void setOnTimerChime(std::function<void()> cb) { on_timer_chime_ = std::move(cb); }
+    void setOnTimerActivityChanged(std::function<void(bool)> cb) {
+        on_timer_activity_changed_ = std::move(cb);
+    }
 
     const VisualCard& currentCard() const { return card_; }
     bool              isCardVisible() const { return card_.visible; }
@@ -118,19 +146,33 @@ public:
     bool              isDisplayCanvasReady() const { return display_.isCanvasReady(); }
 
 private:
-    IDisplayHal& display_;
-    LyraLogger*  logger_             = nullptr;
-    BrainMode    mode_               = BrainMode::Gemini;
-    FontStyle    font_style_         = FontStyle::Rounded;
-    ModeColors   colors_{};
-    MouthViseme  viseme_             = MouthViseme::Closed;
-    bool         speaking_           = false;
-    VisualCard   card_{};
-    uint32_t     card_timeout_sec_   = config::DEFAULT_CARD_TIMEOUT_SEC;
-    uint64_t     countdown_start_ms_ = 0;
-    bool         countdown_running_  = false;
-    bool         mode_available_[3]  = {true, true, true};
-    std::string  mode_unavail_reason_[3];
+    bool isRunningTimerCard() const {
+        return card_.visible && card_.type == CardType::Timer && (timer_.active || timer_.ringing);
+    }
+    void notifyTimerActivity();
+
+    IDisplayHal&              display_;
+    LyraLogger*               logger_                  = nullptr;
+    BrainMode                 mode_                    = BrainMode::Gemini;
+    FontStyle                 font_style_              = FontStyle::Rounded;
+    ModeColors                colors_{};
+    MouthViseme               viseme_                  = MouthViseme::Closed;
+    bool                      speaking_                = false;
+    VisualCard                card_{};
+    uint32_t                  card_timeout_sec_        = config::DEFAULT_CARD_TIMEOUT_SEC;
+    uint64_t                  countdown_start_ms_      = 0;
+    bool                      countdown_running_       = false;
+    bool                      mode_available_[3]       = {true, true, true};
+    std::string               mode_unavail_reason_[3];
+    TimerState                timer_{};
+    uint64_t                  timer_end_ms_            = 0;
+    uint64_t                  timer_ring_start_ms_     = 0;
+    uint8_t                   timer_chimes_played_     = 0;
+    uint64_t                  timer_next_chime_ms_     = 0;
+    bool                      last_timer_busy_notified_ = false;
+    std::function<void()>     on_timer_expired_;
+    std::function<void()>     on_timer_chime_;
+    std::function<void(bool)> on_timer_activity_changed_;
 };
 
 }  // namespace lyra

@@ -505,11 +505,24 @@ _WORD_NUMBERS: dict[str, int] = {
 }
 
 _TIMER_TRIGGER_RE = re.compile(r"\b(timer|alarm|countdown|remind\s+me)\b", re.IGNORECASE)
+_TIMER_CANCEL_RE = re.compile(
+    r"(?:\b(?:cancel|stop|clear|delete|remove|dismiss|abort|kill|reset|turn\s+off|shut\s+off)\b.*\b(?:timers?|alarms?|countdowns?)\b"
+    r"|\b(?:timers?|alarms?|countdowns?)\s+(?:off|cancel(?:ed|led)?|stop)\b)",
+    re.IGNORECASE,
+)
 _DURATION_PART_RE = re.compile(
     r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty-five|forty|sixty|an?)\s*"
     r"(hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b",
     re.IGNORECASE,
 )
+
+
+def is_timer_cancel_command(prompt: str) -> bool:
+    """Return True for spoken timer cancel phrases like 'cancel my timer', 'stop the timer', 'clear timers'."""
+    text = (prompt or "").strip()
+    if not text:
+        return False
+    return bool(_TIMER_CANCEL_RE.search(text))
 
 
 def _format_duration_human(total_sec: int) -> str:
@@ -727,6 +740,20 @@ class TimerManager:
                     conn.commit()
                     removed = removed or (cur.rowcount > 0)
             return removed
+
+    def clear_active(self) -> int:
+        """Cancel and remove all active timers (both in memory and SQLite)."""
+        with self._lock:
+            count = sum(1 for t in self._timers.values() if not t.acknowledged)
+            self._timers.clear()
+            if self.db_path is not None:
+                with self._connect() as conn:
+                    cur = conn.execute("DELETE FROM voice_timers WHERE acknowledged = 0")
+                    conn.commit()
+                    count = max(count, int(cur.rowcount or 0))
+        if count:
+            log_event("bridge.timers", logging.INFO, f"Cleared {count} active timer(s)", event="timer.clear", count=count)
+        return count
 
 
 _CALENDAR_CUES = (
@@ -1560,6 +1587,13 @@ def build_pip_card(
 
     # 2. Voice Timers
     if kind_override == "timer" or norm_mode == "timer":
+        if meta.get("canceled"):
+            return {
+                "kind": "timer",
+                "title": "Timer Canceled",
+                "value": "Cleared",
+                "subtitle": "No active timers",
+            }
         duration_sec = int(meta.get("duration_sec") or 0)
         label = _clean_ascii_text(str(meta.get("label") or ""))
         value = _format_timer_clock(duration_sec) if duration_sec > 0 else _truncate_text(_clean_ascii_text(reply), 22)
@@ -2238,6 +2272,8 @@ class QueryExecutionResult:
     error: str = ""
     enqueued_task_id: int | None = None
     card_kind: str = "text"
+    timer_sec: int = 0
+    timer_label: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -2255,6 +2291,8 @@ class QueryExecutionResult:
                 "value": self.card_headline,
                 "subtitle": self.card_subtitle,
             },
+            "timer_sec": self.timer_sec,
+            "timer_label": self.timer_label,
             "latency_ms": self.latency_ms,
             "ok": self.ok,
             "error": self.error,
@@ -2338,8 +2376,33 @@ class BackendExecutor:
         normalized_pref = (preferred_mode or "").strip().lower()
         mode_arg = normalized_pref if normalized_pref in ("gemma", "gemini", "antigravity") else None
 
-        # Instant zero-cloud-cost local voice timers (unless explicitly pinned to Antigravity)
+        # Instant zero-cloud-cost local voice timers: cancel first, then set (unless explicitly pinned to Antigravity)
         if mode_arg != "antigravity":
+            if is_timer_cancel_command(prompt_text):
+                self._timer_manager.clear_active()
+                reply = "Timer canceled."
+                self._memory.add_turn(prompt_text, reply)
+                card = build_pip_card(
+                    prompt_text,
+                    reply,
+                    "timer",
+                    connector_meta={"kind": "timer", "canceled": True},
+                )
+                return QueryExecutionResult(
+                    prompt=prompt_text,
+                    target_mode="gemma",
+                    model_used="local-timer",
+                    response_text=reply,
+                    card_title=card["title"],
+                    card_headline=card["value"],
+                    card_subtitle=card["subtitle"],
+                    latency_ms=self._elapsed_ms(t0),
+                    ok=True,
+                    card_kind=card["kind"],
+                    timer_sec=-1,
+                    timer_label="Timer",
+                )
+
             timer_parsed = parse_timer_command(prompt_text)
             if timer_parsed is not None:
                 duration_sec, label = timer_parsed
@@ -2347,6 +2410,7 @@ class BackendExecutor:
                 human = _format_duration_human(duration_sec)
                 reply = f"Timer set for {human}." if not label else f"Set a {human} timer for {label}."
                 self._memory.add_turn(prompt_text, reply)
+                hw_label = _truncate_text(_clean_ascii_text(label), 24) if label else "Timer"
                 card = build_pip_card(
                     prompt_text,
                     reply,
@@ -2369,6 +2433,8 @@ class BackendExecutor:
                     latency_ms=self._elapsed_ms(t0),
                     ok=True,
                     card_kind=card["kind"],
+                    timer_sec=duration_sec,
+                    timer_label=hw_label,
                 )
 
         # Optional quick read-only Google Calendar / Gmail / Drive CLI lookups (smooth fallback if unavailable)
@@ -3556,20 +3622,24 @@ def create_bridge_app(
 
         card_value = _ascii_header(result.card_headline, 40)
         card_sub = _ascii_header(result.card_subtitle, 64)
+        resp_headers = {
+            "X-Lyra-Mode": _ascii_header(result.target_mode, 32),
+            "X-Lyra-Transcript": _ascii_header(transcript, 240),
+            "X-Lyra-Reply": _ascii_header(reply_text, 360),
+            "X-Lyra-Card-Kind": _ascii_header(result.card_kind, 24),
+            "X-Lyra-Card-Title": _ascii_header(result.card_title, 40),
+            "X-Lyra-Card-Value": card_value,
+            "X-Lyra-Card-Sub": card_sub,
+            "X-Lyra-Card-Headline": card_value,
+            "X-Lyra-Card-Subtitle": card_sub,
+        }
+        if result.timer_sec != 0:
+            resp_headers["X-Lyra-Timer-Sec"] = str(int(result.timer_sec))
+            resp_headers["X-Lyra-Timer-Label"] = _ascii_header(result.timer_label or "Timer", 24)
         return Response(
             content=pcm_out,
             media_type="audio/L16",
-            headers={
-                "X-Lyra-Mode": _ascii_header(result.target_mode, 32),
-                "X-Lyra-Transcript": _ascii_header(transcript, 240),
-                "X-Lyra-Reply": _ascii_header(reply_text, 360),
-                "X-Lyra-Card-Kind": _ascii_header(result.card_kind, 24),
-                "X-Lyra-Card-Title": _ascii_header(result.card_title, 40),
-                "X-Lyra-Card-Value": card_value,
-                "X-Lyra-Card-Sub": card_sub,
-                "X-Lyra-Card-Headline": card_value,
-                "X-Lyra-Card-Subtitle": card_sub,
-            },
+            headers=resp_headers,
         )
 
     @app.get("/queue")

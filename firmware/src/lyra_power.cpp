@@ -73,7 +73,22 @@ uint32_t LyraPower::idleSec(uint64_t now_ms) const {
     return static_cast<uint32_t>((now_ms - last_activity_ms_) / 1000ULL);
 }
 
+void LyraPower::setSleepInhibited(bool inhibited, uint64_t now_ms) {
+    if (sleep_inhibited_ == inhibited) {
+        return;
+    }
+    sleep_inhibited_ = inhibited;
+    if (!inhibited && now_ms > 0) {
+        last_activity_ms_ = now_ms;
+    } else if (inhibited && now_ms > 0 && state_ != PowerState::Active) {
+        wake(now_ms, WakeReason::AntigravityPush);
+    }
+}
+
 void LyraPower::tick(uint64_t now_ms) {
+    if (sleep_inhibited_) {
+        return;
+    }
     if (state_ == PowerState::Dormant) {
         return;
     }

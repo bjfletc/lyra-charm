@@ -22,6 +22,8 @@ data class BleVoiceRelayResult(
     val title: String = "LYRA 5G BLE",
     val headline: String = "Done",
     val subtitle: String = "",
+    val timerSec: Int = 0,
+    val timerLabel: String = "",
     val transcript: String = "",
     val replyAdpcm: ByteArray = ByteArray(0),
     val error: String = ""
@@ -96,12 +98,14 @@ class BleVoiceRelayClient(
                     val subtitle = conn.getHeaderField("X-Lyra-Card-Sub")?.takeIf { it.isNotBlank() }
                         ?: conn.getHeaderField("X-Lyra-Card-Subtitle")
                         ?: ""
+                    val timerSec = conn.getHeaderField("X-Lyra-Timer-Sec")?.trim()?.toIntOrNull() ?: 0
+                    val timerLabel = conn.getHeaderField("X-Lyra-Timer-Label")?.trim() ?: ""
                     val transcript = conn.getHeaderField("X-Lyra-Transcript") ?: ""
                     val pcm16 = conn.inputStream.use { it.readBytes() }
                     val replyAdpcm = if (pcm16.size >= 4) ImaAdpcmCodec.encodePcm16Le(pcm16) else ByteArray(0)
                     logger.i(
                         TAG,
-                        "5G BLE relay OK via $base: mode=$mode kind=$kind pcm=${pcm16.size}B -> adpcm=${replyAdpcm.size}B"
+                        "5G BLE relay OK via $base: mode=$mode kind=$kind timerSec=$timerSec pcm=${pcm16.size}B -> adpcm=${replyAdpcm.size}B"
                     )
                     return@withContext BleVoiceRelayResult(
                         ok = true,
@@ -110,6 +114,8 @@ class BleVoiceRelayClient(
                         title = title,
                         headline = headline,
                         subtitle = subtitle,
+                        timerSec = timerSec,
+                        timerLabel = timerLabel,
                         transcript = transcript,
                         replyAdpcm = replyAdpcm
                     )
@@ -184,6 +190,8 @@ class BleVoiceRelayClient(
                     ?: root["card_sub"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                     ?: root["card_subtitle"]?.jsonPrimitive?.contentOrNull
                     ?: ""
+                val timerSec = root["timer_sec"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                val timerLabel = root["timer_label"]?.jsonPrimitive?.contentOrNull?.trim() ?: ""
                 val replyText = root["response_text"]?.jsonPrimitive?.contentOrNull.orEmpty()
 
                 val replyAdpcm = if (replyText.isNotBlank()) {
@@ -194,7 +202,7 @@ class BleVoiceRelayClient(
 
                 logger.i(
                     TAG,
-                    "5G BLE text relay OK via $base: mode=$mode kind=$kind title=$title adpcm=${replyAdpcm.size}B"
+                    "5G BLE text relay OK via $base: mode=$mode kind=$kind timerSec=$timerSec title=$title adpcm=${replyAdpcm.size}B"
                 )
                 return BleVoiceRelayResult(
                     ok = true,
@@ -203,6 +211,8 @@ class BleVoiceRelayClient(
                     title = title,
                     headline = headline,
                     subtitle = subtitle,
+                    timerSec = timerSec,
+                    timerLabel = timerLabel,
                     transcript = prompt,
                     replyAdpcm = replyAdpcm
                 )

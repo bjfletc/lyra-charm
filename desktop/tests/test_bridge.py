@@ -26,6 +26,7 @@ from lyra_desktop.bridge import (
     build_pip_card,
     create_bridge_app,
     is_hermes_sidecar_active,
+    is_timer_cancel_command,
     parse_timer_command,
     probe_backends,
     resolve_voice_mode,
@@ -1207,3 +1208,107 @@ def test_voice_test_prompt_header_and_structured_pip_cards(
     )
     assert authed.status_code == 200
     assert authed.headers["x-lyra-card-value"] == "12 inches"
+
+
+def test_native_hardware_timer_headers_and_voice_cancel(
+    temp_queue_store: AntigravityQueueStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert is_timer_cancel_command("Cancel my timer") is True
+    assert is_timer_cancel_command("stop the timer") is True
+    assert is_timer_cancel_command("clear timers") is True
+    assert is_timer_cancel_command("turn off timer") is True
+    assert is_timer_cancel_command("cancel my 30 second timer") is True
+    assert is_timer_cancel_command("Set a 30 second timer") is False
+    assert is_timer_cancel_command("How many inches are in a foot?") is False
+
+    def _ollama_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"model": "gemma4:12b", "message": {"role": "assistant", "content": "There are 12 inches in a foot!"}},
+        )
+
+    cfg_store = LocalConfigStore(path=tmp_path / "config.json")
+    cfg_store.save(gemini_api_key="test-timer-key")
+    dispatcher = AntigravityDispatcher(ls_address="", csrf_token="", agy_binary="", hermes_heartbeat_path="")
+    executor = BackendExecutor(
+        queue_store=temp_queue_store,
+        router=SmartIntentRouter(),
+        dispatcher=dispatcher,
+        config_store=cfg_store,
+        http_client=httpx.Client(transport=httpx.MockTransport(_ollama_handler)),
+    )
+    app = create_bridge_app(
+        queue_store=temp_queue_store,
+        dispatcher=dispatcher,
+        config_store=cfg_store,
+        executor=executor,
+    )
+    monkeypatch.setattr("lyra_desktop.bridge.synthesize_ursa_pcm16", lambda *a, **kw: b"\x01\x00" * 16)
+    client = TestClient(app)
+
+    # 1. Unlabeled 30s timer via /voice emits X-Lyra-Timer-Sec=30 & X-Lyra-Timer-Label=Timer
+    v_set = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Set a 30 second timer", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert v_set.status_code == 200
+    assert v_set.headers["x-lyra-timer-sec"] == "30"
+    assert v_set.headers["x-lyra-timer-label"] == "Timer"
+    assert v_set.headers["x-lyra-card-kind"] == "timer"
+    assert v_set.headers["x-lyra-card-title"] == "Timer Set"
+    assert v_set.headers["x-lyra-card-value"] == "0:30"
+    assert len(client.get("/timers").json()["timers"]) == 1
+
+    # 2. Labeled 2m timer via /query includes timer_sec & timer_label in JSON
+    q_tea = client.post("/query", json={"prompt": "Set a 2 minute timer for tea"}).json()
+    assert q_tea["ok"] is True
+    assert q_tea["timer_sec"] == 120
+    assert q_tea["timer_label"] == "tea"
+    assert q_tea["card"] == {"kind": "timer", "title": "Timer Set", "value": "2:00", "subtitle": "tea"}
+    assert len(client.get("/timers").json()["timers"]) == 2
+
+    # 3. Non-timer query has timer_sec=0 in /query and omits X-Lyra-Timer-* headers on /voice
+    q_fact = client.post("/query", json={"prompt": "How many inches are in a foot?", "preferred_mode": "gemma"}).json()
+    assert q_fact["timer_sec"] == 0
+    assert q_fact["timer_label"] == ""
+    v_fact = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "How many inches are in a foot?", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert v_fact.status_code == 200
+    assert "x-lyra-timer-sec" not in v_fact.headers
+    assert "x-lyra-timer-label" not in v_fact.headers
+
+    # 4. Voice cancel ("Cancel my timer") clears bridge timers + emits X-Lyra-Timer-Sec=-1
+    v_cancel = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Cancel my timer", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert v_cancel.status_code == 200
+    assert v_cancel.headers["x-lyra-reply"] == "Timer canceled."
+    assert v_cancel.headers["x-lyra-timer-sec"] == "-1"
+    assert v_cancel.headers["x-lyra-timer-label"] == "Timer"
+    assert v_cancel.headers["x-lyra-card-kind"] == "timer"
+    assert v_cancel.headers["x-lyra-card-title"] == "Timer Canceled"
+    assert v_cancel.headers["x-lyra-card-value"] == "Cleared"
+    assert v_cancel.headers["x-lyra-card-sub"] == "No active timers"
+    assert client.get("/timers").json()["timers"] == []
+
+    # SQLite persistence confirms cleared timers do not reappear on reopen
+    reopened = TimerManager(db_path=temp_queue_store.db_path)
+    assert reopened.list_active() == []
+
+    # Also test /query cancel response
+    q_cancel = client.post("/query", json={"prompt": "Stop the timer"}).json()
+    assert q_cancel["ok"] is True
+    assert q_cancel["response_text"] == "Timer canceled."
+    assert q_cancel["timer_sec"] == -1
+    assert q_cancel["timer_label"] == "Timer"
+    assert q_cancel["card"] == {
+        "kind": "timer",
+        "title": "Timer Canceled",
+        "value": "Cleared",
+        "subtitle": "No active timers",
+    }
