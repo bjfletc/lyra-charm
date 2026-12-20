@@ -68,8 +68,11 @@ IMA_STEP_TABLE: tuple[int, ...] = (
 )
 
 STT_PROMPT = (
-    "Transcribe the spoken audio verbatim. Return ONLY the plain transcript text. "
-    "If silent or unintelligible, return empty string."
+    "Transcribe the spoken audio verbatim for a pocket voice assistant receiving questions "
+    "and commands (such as 'set a timer for 45 seconds' or 'cancel the timer'). "
+    "Pay close attention to spoken numbers after 'for' and never duplicate 'for' as a leading "
+    "digit '4' (e.g. transcribe 'for 45 seconds', not 'for 445 seconds'). "
+    "Return ONLY the plain transcript text. If silent or unintelligible, return empty string."
 )
 
 _RATE_RE = re.compile(r"rate=(\d+)")

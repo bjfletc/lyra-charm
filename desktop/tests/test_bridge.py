@@ -1409,3 +1409,113 @@ def test_conversation_memory_per_mode_isolation_and_error_guard(
     gemma_msgs = executor.memory.get_messages(mode="gemma")
     assert not any("Trigger failure" in m["content"] for m in gemma_msgs)
     assert len(gemma_msgs) == 4  # Only Turn 2 & Turn 3 remain
+
+
+def test_active_timer_aware_cancel_homophones_and_stt_prompt(
+    temp_queue_store: AntigravityQueueStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from lyra_desktop.voice_pipeline import STT_PROMPT
+
+    # 1. STT_PROMPT carries concise timer & anti-digit-doubling guidance while keeping verbatim plain-text rule
+    assert "for 45 seconds" in STT_PROMPT
+    assert "445" in STT_PROMPT
+    assert "ONLY the plain transcript text" in STT_PROMPT
+
+    # 2. Without an active timer, homophones & short follow-ups must NOT hijack normal queries
+    for phrase in (
+        "Let's cancel the diner.",
+        "Stop the time",
+        "Turn off the clock",
+        "Cancel it",
+        "Cancel that",
+        "Stop it",
+        "Stop that",
+        "Turn it off",
+        "Clear it",
+        "Never mind, cancel",
+    ):
+        assert is_timer_cancel_command(phrase, has_active_timer=False) is False
+        assert is_timer_cancel_command(phrase, has_active_timer=True) is True
+
+    # Non-cancel phrases must stay False even when a timer is active
+    assert is_timer_cancel_command("What time is it?", has_active_timer=True) is False
+    assert is_timer_cancel_command("What is a potato?", has_active_timer=True) is False
+    assert is_timer_cancel_command("Set a 45 second timer", has_active_timer=True) is False
+
+    # 3. End-to-end BackendExecutor & /voice behavior:
+    #    - No active timer -> "Let's cancel the diner." routes normally to Local Gemma (NOT hijacked)
+    #    - Active timer running -> "Let's cancel the diner." & "cancel it" clear timers and emit timer_sec=-1
+    ollama_prompts: list[str] = []
+
+    def _ollama_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        ollama_prompts.append(body["messages"][-1]["content"])
+        return httpx.Response(
+            200,
+            json={"model": "gemma4:12b", "message": {"role": "assistant", "content": "No reservation found for the diner."}},
+        )
+
+    cfg_store = LocalConfigStore(path=tmp_path / "config.json")
+    cfg_store.save(gemini_api_key="test-key")
+    dispatcher = AntigravityDispatcher(ls_address="", csrf_token="", agy_binary="", hermes_heartbeat_path="")
+    executor = BackendExecutor(
+        queue_store=temp_queue_store,
+        router=SmartIntentRouter(),
+        dispatcher=dispatcher,
+        config_store=cfg_store,
+        http_client=httpx.Client(transport=httpx.MockTransport(_ollama_handler)),
+    )
+    app = create_bridge_app(
+        queue_store=temp_queue_store,
+        dispatcher=dispatcher,
+        config_store=cfg_store,
+        executor=executor,
+    )
+    monkeypatch.setattr("lyra_desktop.bridge.synthesize_ursa_pcm16", lambda *a, **kw: b"\x01\x00" * 16)
+    client = TestClient(app)
+
+    # No active timer -> NOT hijacked
+    r_no_timer = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Let's cancel the diner.", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert r_no_timer.status_code == 200
+    assert "x-lyra-timer-sec" not in r_no_timer.headers
+    assert ollama_prompts == ["Let's cancel the diner."]
+
+    # Start 45s timer -> "Let's cancel the diner." cancels it cleanly with X-Lyra-Timer-Sec=-1
+    r_start = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Would you set a timer for 45 seconds, please?", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert r_start.status_code == 200
+    assert r_start.headers["x-lyra-timer-sec"] == "45"
+    assert len(client.get("/timers").json()["timers"]) == 1
+
+    r_homophone_cancel = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Let's cancel the diner.", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert r_homophone_cancel.status_code == 200
+    assert r_homophone_cancel.headers["x-lyra-timer-sec"] == "-1"
+    assert r_homophone_cancel.headers["x-lyra-card-title"] == "Timer Canceled"
+    assert client.get("/timers").json()["timers"] == []
+    assert len(ollama_prompts) == 1  # Did NOT hit Ollama!
+
+    # Start another timer -> short "cancel it" cancels it cleanly with X-Lyra-Timer-Sec=-1
+    client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "Set a 30 second timer", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert len(client.get("/timers").json()["timers"]) == 1
+
+    r_short_cancel = client.post(
+        "/voice",
+        headers={"X-Lyra-Test-Prompt": "cancel it", "X-Lyra-Current-Mode": "gemma"},
+    )
+    assert r_short_cancel.status_code == 200
+    assert r_short_cancel.headers["x-lyra-timer-sec"] == "-1"
+    assert r_short_cancel.headers["x-lyra-card-title"] == "Timer Canceled"
+    assert client.get("/timers").json()["timers"] == []

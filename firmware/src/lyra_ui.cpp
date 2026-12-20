@@ -415,6 +415,41 @@ bool LyraUi::onSideButton() {
     return false;
 }
 
+TouchAction LyraUi::handleTouchTap(int16_t x, int16_t y, uint64_t now_ms) {
+    if (timer_.ringing) {
+        stopRingingTimer();
+        return TouchAction::AlarmSilenced;
+    }
+    if (card_.visible && card_.type == CardType::Timer && timer_.active) {
+        // Right lower half (CANCEL button zone): cancel active hardware timer immediately
+        if (x >= 233 && y >= 305) {
+            cancelTimer(now_ms);
+            return TouchAction::TimerCanceled;
+        }
+        // Anywhere else on running Timer card (including HIDE button): hide card, keep ticking in bg
+        dismissCard();
+        return TouchAction::CardDismissed;
+    }
+    if (card_.visible) {
+        dismissCard();
+        return TouchAction::CardDismissed;
+    }
+    // On avatar screen while a timer runs in background: tapping the TIMER pill reopens full Timer card
+    // Pill is drawn at x=[114..352], y=[326..354]; hit zone padded +-18px -> x=[96..370], y=[308..372].
+    if (timer_.active && !timer_.ringing && x >= 96 && x <= 370 && y >= 308 && y <= 372) {
+        std::string sub = (timer_.label.empty() || timer_.label == "Timer") ? "Running on Charm"
+                                                                            : timer_.label;
+        showCard(CardType::Timer, "Timer", formatTimerDuration(timer_.remaining_sec), sub, now_ms, "timer");
+        return TouchAction::TimerReopened;
+    }
+    // Standard avatar tap: cycle Local Gemma -> Gemini AI Pro -> Antigravity
+    BrainMode next = (mode_ == BrainMode::Gemma)
+                         ? BrainMode::Gemini
+                         : (mode_ == BrainMode::Gemini) ? BrainMode::Antigravity : BrainMode::Gemma;
+    setMode(next);
+    return TouchAction::ModeCycled;
+}
+
 void LyraUi::tick(uint64_t now_ms) {
     // 1. Native hardware countdown timer tick (runs in foreground OR background!)
     if (timer_.active && !timer_.ringing) {

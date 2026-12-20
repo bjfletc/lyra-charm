@@ -556,8 +556,16 @@ _WORD_NUMBERS: dict[str, int] = {
 
 _TIMER_TRIGGER_RE = re.compile(r"\b(timer|alarm|countdown|remind\s+me)\b", re.IGNORECASE)
 _TIMER_CANCEL_RE = re.compile(
-    r"(?:\b(?:cancel|stop|clear|delete|remove|dismiss|abort|kill|reset|turn\s+off|shut\s+off)\b.*\b(?:timers?|alarms?|countdowns?)\b"
+    r"(?:\b(?:cancel|stop|clear|delete|remove|dismiss|abort|kill|end|reset|turn\s+off|shut\s+off)\b.*\b(?:timers?|alarms?|countdowns?)\b"
     r"|\b(?:timers?|alarms?|countdowns?)\s+(?:off|cancel(?:ed|led)?|stop)\b)",
+    re.IGNORECASE,
+)
+_ACTIVE_TIMER_CANCEL_RE = re.compile(
+    r"(?:\b(?:cancel|stop|clear|delete|remove|dismiss|abort|kill|end|reset|turn\s+off|shut\s+off)\b"
+    r"(?:\s+\w+){0,3}\s+\b(?:diners?|tuners?|time|clocks?|countdowns?)\b"
+    r"|\b(?:cancel|stop|clear|delete|remove|dismiss|abort|kill|end)\s+(?:it|that|this)\b"
+    r"|\b(?:turn|shut)\s+(?:it|that)\s+off\b"
+    r"|\bnever\s*mind\b[\s,]*(?:cancel|stop|clear|turn\s+it\s+off)\b)",
     re.IGNORECASE,
 )
 _DURATION_PART_RE = re.compile(
@@ -567,12 +575,16 @@ _DURATION_PART_RE = re.compile(
 )
 
 
-def is_timer_cancel_command(prompt: str) -> bool:
-    """Return True for spoken timer cancel phrases like 'cancel my timer', 'stop the timer', 'clear timers'."""
+def is_timer_cancel_command(prompt: str, *, has_active_timer: bool = False) -> bool:
+    """Return True for spoken timer cancel phrases, including STT homophones & short follow-ups when a timer is active."""
     text = (prompt or "").strip()
     if not text:
         return False
-    return bool(_TIMER_CANCEL_RE.search(text))
+    if _TIMER_CANCEL_RE.search(text):
+        return True
+    if has_active_timer and _ACTIVE_TIMER_CANCEL_RE.search(text):
+        return True
+    return False
 
 
 def _format_duration_human(total_sec: int) -> str:
@@ -2428,7 +2440,8 @@ class BackendExecutor:
 
         # Instant zero-cloud-cost local voice timers: cancel first, then set (unless explicitly pinned to Antigravity)
         if mode_arg != "antigravity":
-            if is_timer_cancel_command(prompt_text):
+            has_active_timer = bool(self._timer_manager.list_active())
+            if is_timer_cancel_command(prompt_text, has_active_timer=has_active_timer):
                 self._timer_manager.clear_active()
                 reply = "Timer canceled."
                 self._memory.add_turn(prompt_text, reply, mode="gemma")

@@ -1693,6 +1693,60 @@ void testFramedBleAudioSelectiveRepeatAndRelayNeeded() {
     EXPECT_TRUE(st.getBool("relay_needed", rn) && rn);
 }
 
+// ---------------------------------------------------------------------------
+// 26. Interactive Timer Touch Controls: HIDE, CANCEL, Tap-to-Reopen Pill & Silence
+// ---------------------------------------------------------------------------
+void testInteractiveTimerTouchHideCancelAndReopenPill() {
+    TestHarness h;
+    h.ui.setMode(BrainMode::Gemma);
+    h.sys_hal.now_ms = 2000;
+
+    // Start 45s timer -> full Timer PiP card visible
+    h.ui.startTimer(45, "tea", h.sys_hal.now_ms, /*show_card=*/true);
+    EXPECT_TRUE(h.ui.timerState().active);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().type, CardType::Timer);
+
+    // (a) Tap HIDE button (left lower pill x=160, y=350): hides card, keeps timer ticking in bg!
+    EXPECT_EQ(h.ui.handleTouchTap(160, 350, 3000), TouchAction::CardDismissed);
+    EXPECT_FALSE(h.ui.isCardVisible());
+    EXPECT_TRUE(h.ui.timerState().active);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemma);
+
+    // Tick 5s in background -> remaining drops 45 -> 40
+    h.ui.tick(7000);
+    EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(40));
+
+    // (d) Tap avatar face OUTSIDE the TIMER pill (center x=233, y=220): cycles mode, preserves bg timer!
+    EXPECT_EQ(h.ui.handleTouchTap(233, 220, 7500), TouchAction::ModeCycled);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemini);
+    EXPECT_FALSE(h.ui.isCardVisible());
+    EXPECT_TRUE(h.ui.timerState().active);
+
+    // (b) Tap the avatar TIMER pill (x=233, y=340): reopens full Timer card WITHOUT cycling mode!
+    EXPECT_EQ(h.ui.handleTouchTap(233, 340, 8000), TouchAction::TimerReopened);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemini);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().type, CardType::Timer);
+    EXPECT_EQ(h.ui.currentCard().headline, std::string("0:40"));
+
+    // (c) Tap CANCEL button (right lower pill x=306, y=350): stops timer & dismisses card cleanly!
+    EXPECT_EQ(h.ui.handleTouchTap(306, 350, 8500), TouchAction::TimerCanceled);
+    EXPECT_FALSE(h.ui.timerState().active);
+    EXPECT_FALSE(h.ui.timerState().ringing);
+    EXPECT_FALSE(h.ui.isCardVisible());
+
+    // (e) Start short 2s timer -> let expire to ringing -> tap anywhere (even edge x=40, y=40) silences alarm!
+    h.ui.startTimer(2, "eggs", 10000, /*show_card=*/true);
+    h.ui.tick(12000);
+    EXPECT_TRUE(h.ui.timerState().ringing);
+    EXPECT_EQ(h.ui.currentCard().title, std::string("Timer Done!"));
+    EXPECT_EQ(h.ui.handleTouchTap(40, 40, 12500), TouchAction::AlarmSilenced);
+    EXPECT_FALSE(h.ui.timerState().ringing);
+    EXPECT_FALSE(h.ui.timerState().active);
+    EXPECT_FALSE(h.ui.isCardVisible());
+}
+
 }  // namespace
 
 int main() {
@@ -1724,6 +1778,7 @@ int main() {
     runTest("pip_card_kinds_and_status_telemetry", testPipCardKindsAndStatusTelemetry);
     runTest("native_hardware_timer_lifecycle_and_post_speech_timeout", testNativeHardwareTimerLifecycleAndPostSpeechTimeout);
     runTest("framed_ble_audio_selective_repeat_and_relay_needed", testFramedBleAudioSelectiveRepeatAndRelayNeeded);
+    runTest("interactive_timer_touch_hide_cancel_and_reopen_pill", testInteractiveTimerTouchHideCancelAndReopenPill);
 
     std::cout << "============================================================\n";
     std::cout << "Summary: " << g_tests_passed << "/" << g_tests_run << " passed, "

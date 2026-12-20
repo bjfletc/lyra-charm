@@ -36,6 +36,15 @@ enum class CardType : uint8_t {
     Fact          = 7
 };
 
+enum class TouchAction : uint8_t {
+    None          = 0,
+    ModeCycled    = 1,
+    CardDismissed = 2,
+    TimerReopened = 3,
+    TimerCanceled = 4,
+    AlarmSilenced = 5
+};
+
 struct VisualCard {
     CardType    type     = CardType::None;
     std::string kind;
@@ -121,6 +130,7 @@ public:
     void dismissCard();
     bool onScreenTap();
     bool onSideButton();
+    TouchAction handleTouchTap(int16_t x, int16_t y, uint64_t now_ms);
 
     // Native on-device hardware countdown timer
     void              startTimer(uint32_t seconds,

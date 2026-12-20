@@ -2449,10 +2449,11 @@ void loop() {
         && (now - g_last_boot_release_ms) > 650 && (now - g_last_touch_ms) > 350) {
         int16_t tx[2], ty[2];
         if (g_touch.getPoint(tx, ty, 1) > 0) {
-            int32_t dx = static_cast<int32_t>(tx[0]) - 233;
-            int32_t dy = static_cast<int32_t>(ty[0]) - 233;
-            bool    in_center_zone = (dx * dx + dy * dy) <= (175 * 175);
-            if (!in_center_zone && !g_power.isSleeping() && !g_ui.timerState().ringing) {
+            int32_t dx             = static_cast<int32_t>(tx[0]) - 233;
+            int32_t dy             = static_cast<int32_t>(ty[0]) - 233;
+            int32_t max_r          = (g_ui.isCardVisible() || g_ui.isTimerBusy()) ? 202 : 175;
+            bool    in_touch_zone  = (dx * dx + dy * dy) <= (max_r * max_r);
+            if (!in_touch_zone && !g_power.isSleeping() && !g_ui.timerState().ringing) {
                 // Ignore accidental palm/finger bezel edge touches while awake
             } else {
                 g_last_touch_ms = now;
@@ -2460,16 +2461,13 @@ void loop() {
                     g_power.onButtonPress(false, now);
                 } else {
                     g_power.recordActivity(now, lyra::WakeReason::Touch);
-                    if (g_ui.isCardVisible()) {
-                        g_ui.onScreenTap();
-                    } else {
-                        // Tap center face to cycle Local Gemma -> Gemini AI Pro -> Antigravity
-                        lyra::BrainMode next = (g_ui.mode() == lyra::BrainMode::Gemma)
-                                                   ? lyra::BrainMode::Gemini
-                                                   : (g_ui.mode() == lyra::BrainMode::Gemini)
-                                                         ? lyra::BrainMode::Antigravity
-                                                         : lyra::BrainMode::Gemma;
-                        g_ui.setMode(next);
+                    lyra::TouchAction action = g_ui.handleTouchTap(tx[0], ty[0], now);
+                    if (action == lyra::TouchAction::TimerCanceled) {
+                        static constexpr float kCancelChime[] = {523.25f, 392.0f};
+                        g_audio_hal.playToneChime(kCancelChime, 2, 60);
+                        g_protocol.broadcastTelemetry();
+                    } else if (action == lyra::TouchAction::AlarmSilenced) {
+                        g_protocol.broadcastTelemetry();
                     }
                 }
             }

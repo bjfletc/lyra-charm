@@ -607,16 +607,19 @@ private:
             target->print(card_header);
 
             // Frosted circular-safe rounded card (corners ~208px from center < 216px inner aura)
-            target->fillRoundRect(66, 108, 334, 224, 24, card_bg);
-            target->drawRoundRect(66, 108, 334, 224, 24, card_border);
-            target->drawRoundRect(67, 109, 332, 222, 23, card_border);
+            const bool is_running_timer = is_timer && frame.timer_active && !is_ringing;
+            const int16_t card_y = is_running_timer ? 102 : 108;
+            const int16_t card_h = is_running_timer ? 210 : 224;
+            target->fillRoundRect(66, card_y, 334, card_h, 24, card_bg);
+            target->drawRoundRect(66, card_y, 334, card_h, 24, card_border);
+            target->drawRoundRect(67, card_y + 1, 332, card_h - 2, 23, card_border);
 
             std::string title = sanitizeAsciiText(frame.card_title, 24);
             if (title.empty()) title = "LYRA CARD";
             target->setTextColor(card_accent);
             target->setTextSize(2);
             int16_t title_x = static_cast<int16_t>(233 - (static_cast<int>(title.size()) * 6));
-            target->setCursor(title_x < 82 ? 82 : title_x, 128);
+            target->setCursor(title_x < 82 ? 82 : title_x, card_y + 20);
             target->print(title.c_str());
 
             std::string headline = sanitizeAsciiText(frame.card_headline, 24);
@@ -625,27 +628,27 @@ private:
             if (headline.size() <= 8) {
                 target->setTextSize(5);
                 int16_t hx = static_cast<int16_t>(233 - (static_cast<int>(headline.size()) * 15));
-                target->setCursor(hx < 82 ? 82 : hx, 168);
+                target->setCursor(hx < 82 ? 82 : hx, card_y + 60);
                 target->print(headline.c_str());
             } else if (headline.size() <= 11) {
                 target->setTextSize(4);
                 int16_t hx = static_cast<int16_t>(233 - (static_cast<int>(headline.size()) * 12));
-                target->setCursor(hx < 82 ? 82 : hx, 174);
+                target->setCursor(hx < 82 ? 82 : hx, card_y + 66);
                 target->print(headline.c_str());
             } else if (headline.size() <= 16) {
                 target->setTextSize(3);
                 int16_t hx = static_cast<int16_t>(233 - (static_cast<int>(headline.size()) * 9));
-                target->setCursor(hx < 82 ? 82 : hx, 178);
+                target->setCursor(hx < 82 ? 82 : hx, card_y + 70);
                 target->print(headline.c_str());
             } else {
                 target->setTextSize(2);
                 int16_t hx = static_cast<int16_t>(233 - (static_cast<int>(headline.size()) * 6));
-                target->setCursor(hx < 82 ? 82 : hx, 182);
+                target->setCursor(hx < 82 ? 82 : hx, card_y + 74);
                 target->print(headline.c_str());
             }
 
             // Subtle divider between hero metric and 2-line detail subtitle
-            target->drawFastHLine(104, 224, 258, card_border);
+            target->drawFastHLine(104, card_y + 116, 258, card_border);
 
             std::string clean_sub = sanitizeAsciiText(frame.card_subtitle, 48);
             if (!clean_sub.empty()) {
@@ -656,38 +659,68 @@ private:
                 target->setTextSize(2);
                 if (sub_l2.empty()) {
                     int16_t sx = static_cast<int16_t>(233 - (static_cast<int>(sub_l1.size()) * 6));
-                    target->setCursor(sx < 82 ? 82 : sx, 248);
+                    target->setCursor(sx < 82 ? 82 : sx, card_y + 140);
                     target->print(sub_l1.c_str());
                 } else {
                     int16_t sx1 = static_cast<int16_t>(233 - (static_cast<int>(sub_l1.size()) * 6));
-                    target->setCursor(sx1 < 82 ? 82 : sx1, 238);
+                    target->setCursor(sx1 < 82 ? 82 : sx1, card_y + 130);
                     target->print(sub_l1.c_str());
                     int16_t sx2 = static_cast<int16_t>(233 - (static_cast<int>(sub_l2.size()) * 6));
-                    target->setCursor(sx2 < 82 ? 82 : sx2, 264);
+                    target->setCursor(sx2 < 82 ? 82 : sx2, card_y + 156);
                     target->print(sub_l2.c_str());
                 }
             }
 
-            target->setTextColor(0x8430);
-            target->setTextSize(1);
-            const char* footer_hint = is_ringing
-                                          ? "TAP SCREEN OR BOOT TO STOP"
-                                          : (is_timer && frame.timer_active)
-                                                ? "TAP TO HIDE - RUNS IN BG"
-                                                : "TAP SCREEN OR BOOT TO RETURN";
-            int16_t fx = static_cast<int16_t>(233 - (static_cast<int>(strlen(footer_hint)) * 3));
-            target->setCursor(fx < 90 ? 90 : fx, 308);
-            target->print(footer_hint);
+            if (is_running_timer) {
+                // Interactive touch HIDE / CANCEL pill buttons cleanly inside lower circular safe zone (y=326..374)
+                // Left button: HIDE (muted slate/cyan, x=96..224)
+                target->fillRoundRect(96, 326, 128, 48, 22, 0x1127);
+                target->drawRoundRect(96, 326, 128, 48, 22, 0x269D);
+                target->drawRoundRect(97, 327, 126, 46, 21, 0x269D);
+                target->setTextColor(0xDEFB);
+                target->setTextSize(2);
+                target->setCursor(136, 343);  // "HIDE" = 4*12 = 48px centered in [96..224]
+                target->print("HIDE");
+
+                // Right button: CANCEL (coral/red #EF4444 -> RGB565 0xEA28, x=242..370)
+                target->fillRoundRect(242, 326, 128, 48, 22, 0x3842);
+                target->drawRoundRect(242, 326, 128, 48, 22, 0xEA28);
+                target->drawRoundRect(243, 327, 126, 46, 21, 0xEA28);
+                target->setTextColor(0xFD96);
+                target->setTextSize(2);
+                target->setCursor(270, 343);  // "CANCEL" = 6*12 = 72px centered in [242..370]
+                target->print("CANCEL");
+
+                // Compact mode label below the buttons inside bottom chord
+                target->setTextColor(0x8430);
+                target->setTextSize(1);
+                int16_t mbx = static_cast<int16_t>(233 - (static_cast<int>(strlen(badge)) * 3));
+                target->setCursor(mbx, 388);
+                target->print(badge);
+            } else {
+                target->setTextColor(0x8430);
+                target->setTextSize(1);
+                const char* footer_hint = is_ringing
+                                              ? "TAP SCREEN OR BOOT TO STOP"
+                                              : "TAP SCREEN OR BOOT TO RETURN";
+                int16_t fx = static_cast<int16_t>(233 - (static_cast<int>(strlen(footer_hint)) * 3));
+                target->setCursor(fx < 90 ? 90 : fx, 308);
+                target->print(footer_hint);
+            }
         }
 
-        // Bottom mode pill
-        target->fillRoundRect(118, 360, 230, 44, 22, frame.mode_available ? 0x0862 : 0x10A2);
-        target->drawRoundRect(118, 360, 230, 44, 22, primary);
-        target->setTextColor(frame.mode_available ? RGB565_WHITE : 0x9CF3);
-        target->setTextSize(2);
-        int16_t bx = static_cast<int16_t>(233 - (static_cast<int>(strlen(badge)) * 6));
-        target->setCursor(bx, 375);
-        target->print(badge);
+        // Bottom mode pill (replaced by HIDE / CANCEL action pills while running Timer card is visible)
+        const bool hide_bottom_pill = frame.card_visible && (frame.card_type == "timer")
+                                      && frame.timer_active && !frame.timer_ringing;
+        if (!hide_bottom_pill) {
+            target->fillRoundRect(118, 360, 230, 44, 22, frame.mode_available ? 0x0862 : 0x10A2);
+            target->drawRoundRect(118, 360, 230, 44, 22, primary);
+            target->setTextColor(frame.mode_available ? RGB565_WHITE : 0x9CF3);
+            target->setTextSize(2);
+            int16_t bx = static_cast<int16_t>(233 - (static_cast<int>(strlen(badge)) * 6));
+            target->setCursor(bx, 375);
+            target->print(badge);
+        }
 
         if (canvas_ready_ && canvas_ != nullptr) {
             canvas_->flush();
