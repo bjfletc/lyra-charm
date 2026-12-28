@@ -6,7 +6,7 @@
 
 ## Why I Built Lyra Charm
 
-I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$299 Meta Muse Charm** — something I could clip to a lanyard, hold one side button to talk to, and get instant spoken answers and crisp visual cards on a round AMOLED screen — **without** being locked into a single closed cloud vendor, **without** any soldering, and for **~$78 total in off-the-shelf hardware**.
+I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$299 Meta Muse Charm** — something I could clip to a lanyard, tap the screen to talk to, and get instant spoken answers and crisp visual cards on a round AMOLED display — **without** being locked into a single closed cloud vendor, **without** any soldering, and for **~$78 total in off-the-shelf hardware**.
 
 **Lyra Charm** is the full open-source hardware + software ecosystem I built to make that real:
 
@@ -14,7 +14,7 @@ I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$29
 - **Fast, private local intelligence at home (`Local Gemma`):** Short everyday questions, voice timers, unit conversions, and private notes run 100% locally on your own desktop via **Ollama + `gemma4:12b`** at zero cloud cost.
 - **Full cloud intelligence anywhere (`Gemini AI Pro`):** Complex reasoning, live web search (**Google Search Grounding**), live weather cards, Google Workspace lookups (Calendar, Drive, Tasks, Gmail), and warm conversational speech powered by **`gemini-4-helium`** and Gemini Live's **`Ursa`** voice — with automatic **Direct Cloud fallback** so **Gemini AI Pro keeps working even when your home PC or Tailscale tunnel is offline**, and a **lossless framed Pixel 5G ↔ BLE 5.0 voice relay** (with automatic off-Wi-Fi activation and zero Wi-Fi Hotspot or Bluetooth Tethering needed on the go).
 - **Agentic workflow handoffs (`Antigravity`):** Multi-step coding, repository debugging, and research tasks queue safely into a persistent SQLite **Antigravity Harness** and dispatch straight to your desktop agent sidebar.
-- **Zero-soldering hardware in a custom 3D-printed capsule:** Built on the **Waveshare `ESP32-S3-Touch-AMOLED-1.75-B`** (466×466 round AMOLED, dual-mic ES7210, ES8311 speaker codec, AXP2101 PMU, 8 MB OPI PSRAM) housed in a custom parametric **Constellation Capsule** with tool-free snap-fit assembly and a dual-loop lanyard mount.
+- **Zero-soldering hardware in a custom 3D-printed capsule:** Built on the **Waveshare `ESP32-S3-Touch-AMOLED-1.75-B`** (466×466 round AMOLED, dual-mic ES7210, ES8311 speaker codec, AXP2101 PMU, 8 MB OPI PSRAM) housed in a custom parametric **Constellation Capsule** with a dual-loop lanyard mount. *(Real-world print note: the recessed `BOOT` / `PWR` side buttons cannot be pressed through the printed shell — which is why Lyra runs 100% via touchscreen tap controls — and assembling the printed shell needed a small trim in the internal plastic for the speaker wires plus a touch of super glue, after which everything worked great!)*
 
 ---
 

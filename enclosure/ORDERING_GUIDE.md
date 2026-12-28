@@ -1,6 +1,6 @@
 # Lyra Charm — Constellation Capsule (Option 2) 3D Print Ordering & Assembly Guide
 
-Your print-ready CAD files for the **Constellation Capsule (Matte Black, Tool-Free 6-Point Hinge + Snap-Fit)** have been mathematically verified with **9/9 automated 3D B-Rep & mesh tests** (100% watertight, single-body manifold, zero collision across every component, port, button, microphone, MX1.25 connector, and 625/625 bit-for-bit verified QR modules for `https://github.com/bjfletc`).
+Your print-ready CAD files for the **Constellation Capsule (Matte Black, 6-Point Hinge + Snap-Fit)** have been mathematically verified with **11/11 automated 3D B-Rep & mesh tests** (100% watertight, single-body manifold, zero collision across every component, port, button, microphone, MX1.25 connector, and 625/625 bit-for-bit verified QR modules for `https://github.com/bjfletc`).
 
 ---
 
@@ -58,7 +58,12 @@ Because the entire case is **Matte Black**, the `26.0 × 26.0 mm` QR code is rec
 
 ---
 
-## 4. Tool-Free Assembly Instructions (60 Seconds, Zero Screws!)
+## 4. Assembly Instructions (Zero Screws — With Real-World Print Tips)
+
+> [!NOTE]
+> **Real-World Physical Print Notes:**
+> - **No Physical Button Presses Needed:** In practice, the recessed `BOOT` and `PWR` buttons on the Waveshare board cannot be pressed through the printed shell walls — the firmware has been updated so you just **tap the touchscreen** for everything (tap Lyra's avatar/Mic badge to record, `SEND` / `CANCEL`, tap the bottom `< Mode Pill >` to switch brains, and tap the screen to wake from dormant sleep).
+> - **Speaker Wire Trim & Super Glue:** During assembly of the actual printed shells, we **cut/trimmed a small amount of internal 3D-printed plastic** to give the speaker wires clean routing room and used a **small amount of super glue** to keep the shells securely closed. Everything else fit and worked great!
 
 1. **Connect Wires First:** Plug both the **EEMB `LP402535` battery** (`BAT` port, verified polarity!) and the **Waveshare `8Ω 2W` speaker** (`SPK` port) into the back of your Waveshare `ESP32-S3-Touch-AMOLED-1.75-B` puck.
 2. **Seat the Waveshare Puck in the Front Shell:**

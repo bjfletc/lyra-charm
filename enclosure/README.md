@@ -15,8 +15,13 @@ Parametric, tool-free, matte-black wearable enclosure engineered in Python with 
 - **Safe Battery & Cable Routing:**
   - Dedicated upper horizontal LiPo bay (`38.8 × 26.8 × 4.8 mm`) with a generous top header bay (`10+ mm` tall) for `BAT`/`SPK` MX1.25 plugs and **4.5–5.1 mm wide side routing corridors** so speaker wires never cross over the LiPo pouch.
 - **Monolithic Dual Shoulder Lanyard Ears:** `Ø 4.6 mm` loops molded directly into the Front Shell so hanging weight never pulls on the snap-fit back lid.
-- **Ergonomic Button Bay:** Deep right-edge scalloped finger bay exposing `PWR` (+34°), Micro SD slot, and `BOOT` Hold-to-Talk (-34°).
+- **Side Port Bay:** Right-edge scalloped cutout exposing the Micro SD slot, `PWR` (+34°), and `BOOT` (-34°) — note that the recessed buttons cannot be pressed directly with a finger through the printed wall, so the firmware uses **100% touchscreen tap controls** (`Tap Lyra to Talk` → `SEND` / `CANCEL`).
 - **Recessed Rear QR Code:** `26.0 × 26.0 mm` (`0.85 mm` deep, `1.04 mm` module width) engraved into the flat back face — ready for stealth matte-black wear or an optional 2-minute white acrylic paint-pen contrast fill.
+
+> [!NOTE]
+> **Real-World Build Notes (Verified on Physical Print):**
+> - **Buttonless Operation:** You cannot press `BOOT` or `PWR` through the printed capsule wall — simply **tap the AMOLED touchscreen** for everything (tap Lyra's avatar/Mic badge to record, `SEND` / `CANCEL`, tap bottom `< Mode Pill >` to switch modes, and tap to wake from dormant sleep).
+> - **Minor Fit Tweaks:** When assembling the physical print, expect to **trim a small notch in the internal plastic for the speaker wires** and use a **small dab of super glue** to secure the halves neatly. Aside from those two quick tweaks, the display, USB-C port, microphones, battery, speaker, and lanyard loops fit and work great!
 
 ---
 

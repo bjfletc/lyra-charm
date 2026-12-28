@@ -94,7 +94,12 @@ The parametric **Constellation Capsule** (`58.0 × 89.85 × 21.4 mm`) upgrades t
 
 - **Tool-Free 6-Point Hinge + Snap-Fit Closure:** Top hinge tongue + 5 cantilevered snap hooks (zero screws needed, bottom pry notch for easy opening).
 - **Dedicated Internal Bays:** Separate flat cradles for the Waveshare puck, EEMB `LP402535` battery, and rear-facing `2030` 8Ω 2W speaker with protected side wire routing corridors so wires never pinch across the LiPo cell.
-- **Acoustic & Ergonomic Polish:** Twin flared microphone cones (`MIC1` / `MIC2`), 7-slot rear acoustic speaker grille, scalloped side button finger bay (`PWR` / `TF` / `BOOT`), dual monolithic `Ø 4.6 mm` top shoulder lanyard ears, and a recessed `26 × 26 mm` back QR code (customize with your own URL via `enclosure/specs.py`).
+- **Acoustic & Ergonomic Polish:** Twin flared microphone cones (`MIC1` / `MIC2`), 7-slot rear acoustic speaker grille, right-edge side bay (`PWR` / `TF` / `BOOT`), dual monolithic `Ø 4.6 mm` top shoulder lanyard ears, and a recessed `26 × 26 mm` back QR code (customize with your own URL via `enclosure/specs.py`).
+
+> [!NOTE]
+> **Real-World 3D Print Build Notes (Tested on Physical Print):**
+> - **Side Buttons (`BOOT` / `PWR`):** The Waveshare puck's tiny flush side buttons sit too deep inside the printed wall to press with a finger. That is why the firmware has been upgraded to **100% buttonless touchscreen controls** — just tap Lyra's avatar/Mic badge to talk (`SEND` / `CANCEL`), tap the bottom `< Mode Pill >` to switch brains, and tap a dark screen to wake from dormant sleep! *(If you ever trigger full AXP2101 Hardware Shutdown from the Desktop/Android app while cased, plugging in USB-C briefly powers it back on.)*
+> - **Speaker Wire Routing & Closure:** During physical assembly of the first print, we had to **trim/notch a small bit of the internal 3D-printed plastic** to give the twisted speaker wires extra clearance and used a **small amount of super glue** to hold the shell neatly closed. Everything else (AMOLED display fit, USB-C port, microphones, speaker audio, battery bay, and lanyard mount) worked great!
 
 ### Ordering Print-Ready Shells
 
