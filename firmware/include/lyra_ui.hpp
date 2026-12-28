@@ -37,13 +37,18 @@ enum class CardType : uint8_t {
 };
 
 enum class TouchAction : uint8_t {
-    None          = 0,
-    ModeCycled    = 1,
-    CardDismissed = 2,
-    TimerReopened = 3,
-    TimerCanceled = 4,
-    AlarmSilenced = 5
+    None                 = 0,
+    ModeCycled           = 1,
+    CardDismissed        = 2,
+    TimerReopened        = 3,
+    TimerCanceled        = 4,
+    AlarmSilenced        = 5,
+    VoiceStartRequested  = 6,
+    VoiceSendRequested   = 7,
+    VoiceCancelRequested = 8
 };
+
+const char* touchActionToString(TouchAction action);
 
 struct VisualCard {
     CardType    type     = CardType::None;
@@ -116,6 +121,13 @@ public:
     void setSpeaking(bool speaking, uint64_t now_ms);
     bool isSpeaking() const { return speaking_; }
 
+    // Buttonless touchscreen voice recording / listening UI state
+    void     setListening(bool active, uint32_t elapsed_sec, uint8_t level_pct, uint64_t now_ms);
+    void     updateListeningProgress(uint32_t elapsed_sec, uint8_t level_pct);
+    bool     isListening() const { return listening_; }
+    uint32_t listeningElapsedSec() const { return listening_elapsed_sec_; }
+    uint8_t  listeningLevelPct() const { return listening_level_pct_; }
+
     // Picture-in-Picture visual card state machine
     void     setCardTimeoutSec(uint32_t sec);
     uint32_t cardTimeoutSec() const { return card_timeout_sec_; }
@@ -168,6 +180,10 @@ private:
     ModeColors                colors_{};
     MouthViseme               viseme_                  = MouthViseme::Closed;
     bool                      speaking_                = false;
+    bool                      listening_               = false;
+    uint32_t                  listening_elapsed_sec_   = 0;
+    uint32_t                  listening_max_sec_       = 300;
+    uint8_t                   listening_level_pct_     = 0;
     VisualCard                card_{};
     uint32_t                  card_timeout_sec_        = config::DEFAULT_CARD_TIMEOUT_SEC;
     uint64_t                  countdown_start_ms_      = 0;

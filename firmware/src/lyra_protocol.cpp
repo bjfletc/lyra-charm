@@ -445,6 +445,7 @@ std::string LyraProtocol::buildStatusJson() const {
         << "\"charging\":" << (bat.charging ? "true" : "false") << ","
         << "\"voltage_mv\":" << bat.voltage_mv << ","
         << "\"active_mode\":" << json::quote(ui_.modeString()) << ","
+        << "\"listening\":" << (ui_.isListening() ? "true" : "false") << ","
         << "\"sleeping\":" << (power_.isSleeping() ? "true" : "false") << ","
         << "\"idle_sec\":" << power_.idleSec(now_ms) << ","
         << "\"sleep_timeout_sec\":" << power_.sleepTimeoutSec() << ","

@@ -1,6 +1,6 @@
 # Lyra Charm — ESP32-S3 Firmware
 
-C++17 PlatformIO / Arduino firmware for the **Waveshare `ESP32-S3-Touch-AMOLED-1.75-B`**, turning the circular 1.75" AMOLED puck into a standalone wearable AI companion with Hold-to-Talk voice recording, live cloud/local AI cards, hardware AXP2101 shutdown, Direct Gemini Cloud failover, and Pixel 5G ↔ BLE 5.0 Relay.
+C++17 PlatformIO / Arduino firmware for the **Waveshare `ESP32-S3-Touch-AMOLED-1.75-B`**, turning the circular 1.75-inch AMOLED puck into a **100% buttonless touchscreen** wearable AI companion with tap-to-talk 5-minute IMA-ADPCM voice recording, native on-device hardware timers & chime, live cloud/local AI cards, hardware AXP2101 shutdown, Direct Gemini Cloud failover, and lossless framed Pixel 5G ↔ BLE 5.0 Relay.
 
 ---
 
@@ -23,11 +23,15 @@ C++17 PlatformIO / Arduino firmware for the **Waveshare `ESP32-S3-Touch-AMOLED-1
 
 ## Key Firmware Features
 
-- **5-Minute (`300 s`) 4-bit IMA-ADPCM Voice Recording:** Real-time streaming IMA-ADPCM encoder (`include/lyra_adpcm.hpp`) captures up to 5 minutes of `16 kHz` mono audio in `~2.40 MB` of OPI PSRAM (`8 KB/s`, 4× smaller & faster over Wi-Fi/BLE than raw PCM) while updating the AMOLED subtitle live at 1 Hz (`Recording M:SS / 5:00`).
-- **3-Brain Routing + Mode-Aware Cards:** Cycles between **Local Gemma** (Mint-Teal), **Gemini AI Pro** (Sapphire-Violet), and **Antigravity** (Gold-Magenta) on center screen tap or over USB-C / BLE, broadcasting telemetry live across connected clients.
+- **100% Buttonless Touchscreen Voice Controls (Constellation Capsule Ready):**
+  - **Tap Lyra's Avatar / Glowing Mic Badge** to start recording (up to **5:00 / 300s** continuous `16 kHz` mono **4-bit IMA-ADPCM** capture in `~2.40 MB` of OPI PSRAM) with a live **12-bar ES7210 audio level meter** and **`m:ss / 5:00`** timer.
+  - **Tap `SEND` (or upper Listening card)** to send immediately, or **tap `CANCEL`** to discard cleanly without sending.
+  - **Tap the Bottom Mode Pill (`< LOCAL GEMMA >` / `< GEMINI AI PRO >` / `< ANTIGRAVITY >`)** to switch brain modes cleanly (broadcasting telemetry live across USB-C and BLE), **tap the amber `TIMER m:ss` pill** to reopen a background timer card (`HIDE` / `CANCEL`), and **tap a dark screen** to wake instantly from dormant sleep.
+  - Physical **`BOOT`** (hold-to-talk) and **`PWR`** buttons remain fully functional when uncased; after full AXP2101 hardware shutdown inside the capsule, briefly plugging in **USB-C** powers the charm back on.
+- **Native On-Device Countdown Timers & ES8311 Chime:** Runs hardware countdowns directly on the ESP32-S3 (`X-Lyra-Timer-Sec` / `X-Lyra-Timer-Label`), inhibits dormant sleep while active, keeps ticking in the background when hidden or when asking follow-up questions, and plays a real melodic chime directly on the ES8311 speaker at `0:00` with a **`TIMER DONE!`** card.
 - **Direct Gemini Cloud Fallback (PC Offline):** When Wi-Fi is connected but both your LAN bridge and Tailscale Funnel are unreachable, the ESP32-S3 marks Local Gemma & Antigravity unavailable and talks **directly** to `gemini-4-helium` (with Google Search grounding + automatic fallback) and Gemini TTS (`Ursa` → `Aoede`) so `Gemini AI Pro` keeps working even if your PC is powered off.
-- **Pixel 5G ↔ BLE 5.0 Relay:** When away from Wi-Fi, the charm streams recorded IMA-ADPCM voice turns and receives availability snapshots & TTS replies directly over BLE GATT (`6E400004`) through the Android Companion app's 5G connection — no phone hotspot or Bluetooth PAN tethering needed.
-- **AXP2101 Hardware Shutdown:** Handles `{"cmd":"shutdown","reason":"user_requested"}` over USB-C or BLE — emitting an `ack` before playing a descending chime, shutting down the AMOLED & speaker PA, and powering off the rail via `pmu.shutdown()` (falling back to `esp_deep_sleep_start()` if USB-C VBUS is plugged in).
+- **Lossless Framed Pixel 5G ↔ BLE 5.0 Relay:** When away from Wi-Fi (`relay_needed: true`), the charm streams recorded IMA-ADPCM voice turns in 6-byte sequence-framed chunks with windowed selective-repeat ACKs over BLE GATT (`6E400004`) through the Android Companion app's 5G connection — no phone hotspot or Bluetooth PAN tethering needed.
+- **AXP2101 Hardware Shutdown:** Handles `{"cmd":"shutdown","reason":"user_requested"}` over USB-C or BLE — emitting an `ack` before playing a descending chime, shutting down the AMOLED & speaker PA, and powering off the rail via `pmu.shutdown()` (falling back to `esp_deep_sleep_start()` if USB-C VBUS is plugged in; briefly plugging in USB-C wakes the charm from hardware power-off when inside the capsule).
 - **Chunked Newline-Framed BLE Telemetry:** Splits JSON responses into `<= 180 B` `\n`-terminated chunks for reliable Android/NimBLE reassembly at MTU 247/512.
 
 ---
@@ -114,4 +118,4 @@ cd firmware
 make clean && make test
 ```
 
-All **22/22** native C++17 tests compile cleanly with `-Wall -Wextra -Wpedantic` and zero warnings.
+All native C++17 tests compile cleanly with `-Wall -Wextra -Wpedantic` and zero warnings.

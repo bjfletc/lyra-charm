@@ -55,10 +55,14 @@ struct DisplayFrameState {
     bool        display_on        = true;
     bool        mode_available      = true;
     std::string unavailable_label;
-    bool        timer_active        = false;
-    bool        timer_ringing       = false;
-    uint32_t    timer_remaining_sec = 0;
+    bool        timer_active          = false;
+    bool        timer_ringing         = false;
+    uint32_t    timer_remaining_sec   = 0;
     std::string timer_label;
+    bool        listening             = false;
+    uint32_t    listening_elapsed_sec = 0;
+    uint32_t    listening_max_sec     = 300;
+    uint8_t     listening_level_pct   = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -310,7 +314,10 @@ public:
                                  || (frame.timer_active != last_frame_.timer_active)
                                  || (frame.timer_ringing != last_frame_.timer_ringing)
                                  || (frame.timer_remaining_sec != last_frame_.timer_remaining_sec)
-                                 || (frame.timer_label != last_frame_.timer_label);
+                                 || (frame.timer_label != last_frame_.timer_label)
+                                 || (frame.listening != last_frame_.listening)
+                                 || (frame.listening_elapsed_sec != last_frame_.listening_elapsed_sec)
+                                 || (frame.listening_level_pct != last_frame_.listening_level_pct);
         if (!structural_change) {
             return;
         }
@@ -328,7 +335,8 @@ public:
         last_bat_pct_     = battery_pct;
         last_bat_present_ = battery_present;
         last_ssid_        = ssid;
-        if (initialized_ && display_on_ && has_rendered_ && !last_frame_.card_visible) {
+        if (initialized_ && display_on_ && has_rendered_ && !last_frame_.card_visible
+            && !last_frame_.listening) {
             Arduino_GFX* target = drawTarget();
             drawHeaderStatus(target);
             if (canvas_ready_ && canvas_ != nullptr) {
@@ -450,6 +458,19 @@ private:
         target->drawLine(cx, cy + 1, cx + 4, cy + 1, RGB565_WHITE);
     }
 
+    void drawMicIcon(Arduino_GFX* target, int16_t cx, int16_t cy, uint16_t color) {
+        // Capsule body
+        target->fillRoundRect(cx - 4, cy - 10, 9, 13, 4, color);
+        // U-cradle
+        target->drawFastVLine(cx - 7, cy - 2, 6, color);
+        target->drawFastVLine(cx + 7, cy - 2, 6, color);
+        target->drawFastHLine(cx - 6, cy + 4, 13, color);
+        target->drawFastHLine(cx - 6, cy + 5, 13, color);
+        // Stem & base
+        target->drawFastVLine(cx, cy + 6, 4, color);
+        target->drawFastHLine(cx - 5, cy + 10, 11, color);
+    }
+
     void drawHeaderStatus(Arduino_GFX* target) {
         // Clear both header bands inside the circular aura ring so long SSIDs never leave ghost pixels.
         target->fillRect(150, 52, 166, 30, RGB565_BLACK);
@@ -514,10 +535,109 @@ private:
             badge  = frame.mode_available ? "ANTIGRAVITY" : "ANTIGR UNAVAIL";
         }
 
-        if (!frame.card_visible) {
+        if (frame.listening) {
+            // Dedicated 100% buttonless Listening Screen with live 12-bar mic meter & CANCEL / SEND pills
+            const char* hdr = "LISTENING...";
+            int16_t     hdr_w   = static_cast<int16_t>(strlen(hdr) * 12);
+            int16_t     total_w = hdr_w + 26;
+            int16_t     start_x = static_cast<int16_t>(233 - total_w / 2);
+            drawMicIcon(target, start_x + 8, 69, primary);
+            target->setTextColor(RGB565_WHITE);
+            target->setTextSize(2);
+            target->setCursor(start_x + 26, 62);
+            target->print(hdr);
+
+            // Frosted circular-safe listening card (corners well inside r=216 inner aura)
+            target->fillRoundRect(66, 102, 334, 210, 24, 0x08A4);
+            target->drawRoundRect(66, 102, 334, 210, 24, primary);
+            target->drawRoundRect(67, 103, 332, 208, 23, primary);
+
+            const char* mode_title = (frame.active_mode == "gemma")
+                                         ? "LOCAL GEMMA"
+                                         : (frame.active_mode == "antigravity" ? "ANTIGRAVITY" : "GEMINI 4 HELIUM");
+            target->setTextColor(secondary);
+            target->setTextSize(2);
+            int16_t mtx = static_cast<int16_t>(233 - (static_cast<int>(strlen(mode_title)) * 6));
+            target->setCursor(mtx < 82 ? 82 : mtx, 120);
+            target->print(mode_title);
+
+            // Big crisp m:ss / 5:00 recording timer
+            uint32_t el  = frame.listening_elapsed_sec;
+            uint32_t mx  = frame.listening_max_sec > 0 ? frame.listening_max_sec : 300U;
+            char     tbuf[32];
+            std::snprintf(tbuf,
+                          sizeof(tbuf),
+                          "%u:%02u / %u:%02u",
+                          static_cast<unsigned>(el / 60U),
+                          static_cast<unsigned>(el % 60U),
+                          static_cast<unsigned>(mx / 60U),
+                          static_cast<unsigned>(mx % 60U));
+            target->setTextColor(RGB565_WHITE);
+            target->setTextSize(3);
+            int16_t tx = static_cast<int16_t>(233 - (static_cast<int>(strlen(tbuf)) * 9));
+            target->setCursor(tx < 82 ? 82 : tx, 152);
+            target->print(tbuf);
+
+            // Live 12-bar vertical ES7210 mic level meter (x=117..349, y=206..266)
+            static constexpr uint8_t kBarShape[12] = {38, 52, 68, 84, 96, 100, 100, 96, 84, 68, 52, 38};
+            const uint8_t lvl = (frame.listening_level_pct > 100U) ? 100U : frame.listening_level_pct;
+            const int     lit_bars = (lvl * 12 + 50) / 100;
+            for (int b = 0; b < 12; ++b) {
+                int16_t bx = static_cast<int16_t>(117 + b * 20);
+                // Distance from center (0..5) lights outward symmetrically with voice amplitude
+                int dist_from_center = (b < 6) ? (5 - b) : (b - 6);
+                bool active_bar      = (dist_from_center * 2) < lit_bars || (lvl > 5 && dist_from_center == 0);
+                int16_t max_h        = static_cast<int16_t>((54 * kBarShape[b]) / 100);
+                int16_t bar_h        = active_bar
+                                           ? static_cast<int16_t>(12 + ((max_h - 12) * std::max<int>(lvl, 20)) / 100)
+                                           : 10;
+                int16_t by           = static_cast<int16_t>(236 - bar_h / 2);
+                uint16_t col         = active_bar
+                                           ? ((lvl >= 82 && dist_from_center >= 4) ? 0xFFE0 : (b % 2 == 0 ? primary : secondary))
+                                           : 0x18E3;
+                target->fillRoundRect(bx, by, 12, bar_h, 5, col);
+            }
+
+            target->setTextColor(0x9CF3);
+            target->setTextSize(1);
+            const char* hint = "TAP SEND WHEN DONE";
+            target->setCursor(static_cast<int16_t>(233 - (static_cast<int>(strlen(hint)) * 3)), 284);
+            target->print(hint);
+
+            // Left action button: CANCEL (coral/red #EF4444 -> 0xEA28, x=96..224, y=326..374)
+            target->fillRoundRect(96, 326, 128, 48, 22, 0x3842);
+            target->drawRoundRect(96, 326, 128, 48, 22, 0xEA28);
+            target->drawRoundRect(97, 327, 126, 46, 21, 0xEA28);
+            target->setTextColor(0xFD96);
+            target->setTextSize(2);
+            target->setCursor(124, 343);  // "CANCEL" = 72px centered in [96..224]
+            target->print("CANCEL");
+
+            // Right action button: SEND (emerald #10B981 -> 0x07E8, x=242..370, y=326..374)
+            target->fillRoundRect(242, 326, 128, 48, 22, 0x0324);
+            target->drawRoundRect(242, 326, 128, 48, 22, 0x07E8);
+            target->drawRoundRect(243, 327, 126, 46, 21, 0x07E8);
+            target->setTextColor(RGB565_WHITE);
+            target->setTextSize(2);
+            target->setCursor(282, 343);  // "SEND" = 48px centered in [242..370]
+            target->print("SEND");
+
+            // Compact mode caption below buttons inside bottom circular chord
+            target->setTextColor(0x8430);
+            target->setTextSize(1);
+            int16_t mbx = static_cast<int16_t>(233 - (static_cast<int>(strlen(badge)) * 3));
+            target->setCursor(mbx, 388);
+            target->print(badge);
+        } else if (!frame.card_visible) {
             drawHeaderStatus(target);
             target->draw16bitRGBBitmap(133, 126, const_cast<uint16_t*>(avatar), bitmaps::AVATAR_W, bitmaps::AVATAR_H);
             target->drawCircle(cx, 226, 102, primary);
+
+            // Glowing floating Microphone badge (O44px at (306, 294)) showing tap-to-talk
+            target->fillCircle(306, 294, 22, 0x0862);
+            target->drawCircle(306, 294, 22, primary);
+            target->drawCircle(306, 294, 21, primary);
+            drawMicIcon(target, 306, 294, RGB565_WHITE);
             if (frame.timer_active && !frame.timer_ringing) {
                 // Live background hardware countdown pill cleanly inside the 466x466 circle
                 char tbuf[24];
@@ -709,14 +829,22 @@ private:
             }
         }
 
-        // Bottom mode pill (replaced by HIDE / CANCEL action pills while running Timer card is visible)
-        const bool hide_bottom_pill = frame.card_visible && (frame.card_type == "timer")
-                                      && frame.timer_active && !frame.timer_ringing;
+        // Bottom mode pill (replaced by action pills while Listening or running Timer card is visible)
+        const bool hide_bottom_pill = frame.listening
+                                      || (frame.card_visible && (frame.card_type == "timer")
+                                          && frame.timer_active && !frame.timer_ringing);
         if (!hide_bottom_pill) {
-            target->fillRoundRect(118, 360, 230, 44, 22, frame.mode_available ? 0x0862 : 0x10A2);
-            target->drawRoundRect(118, 360, 230, 44, 22, primary);
-            target->setTextColor(frame.mode_available ? RGB565_WHITE : 0x9CF3);
+            target->fillRoundRect(108, 360, 250, 44, 22, frame.mode_available ? 0x0862 : 0x10A2);
+            target->drawRoundRect(108, 360, 250, 44, 22, primary);
+            // Subtle < and > mode-switch chevrons inside the bottom pill
             target->setTextSize(2);
+            target->setTextColor(frame.mode_available ? secondary : 0x52AA);
+            target->setCursor(120, 375);
+            target->print("<");
+            target->setCursor(334, 375);
+            target->print(">");
+
+            target->setTextColor(frame.mode_available ? RGB565_WHITE : 0x9CF3);
             int16_t bx = static_cast<int16_t>(233 - (static_cast<int>(strlen(badge)) * 6));
             target->setCursor(bx, 375);
             target->print(badge);

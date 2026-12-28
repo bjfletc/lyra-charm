@@ -54,20 +54,33 @@ If your EEMB battery plug has **BLACK on the left** and **RED on the right** whe
 
 ---
 
-## 3. Physical Buttons & Touch Controls Guide
+## 3. Touchscreen & Physical Controls Guide (100% Buttonless Inside Capsule)
+
+Inside the 3D-printed **Constellation Capsule**, every everyday action is **100% buttonless on the circular AMOLED touchscreen** — no need to reach recessed side buttons!
+
+### Touchscreen Controls (Primary — Works Inside Capsule)
+
+| Touch Target | When Shown | What It Does |
+| :--- | :--- | :--- |
+| **Lyra's Avatar / Glowing Mic Badge** | Avatar screen | Starts voice recording (**up to `5:00` / 300s** continuous `16 kHz` mono 4-bit IMA-ADPCM capture in 8 MB PSRAM) with a live **12-bar audio level meter** and **`m:ss / 5:00`** timer |
+| **`SEND` Button (lower-right) or Upper Card** | Listening screen | Stops recording and immediately sends your query to the active brain (`Local Gemma`, `Gemini 4 Helium`, or `Antigravity`) |
+| **`CANCEL` Button (lower-left)** | Listening screen | Discards the recording cleanly without sending |
+| **Bottom Mode Pill (`< LOCAL GEMMA >` / `< GEMINI AI PRO >` / `< ANTIGRAVITY >`)** | Avatar screen | Cycles brain modes cleanly (`Local Gemma` → `Gemini AI Pro` → `Antigravity`) |
+| **Amber `TIMER m:ss` Pill** | Avatar screen (when timer running) | Reopens the live Timer card so you can tap **`HIDE`** (return to avatar while ticking) or **`CANCEL`** (stop timer immediately) directly on the charm *(voice cancellation like `"Cancel my timer"` also works)* |
+| **Dark Screen (Anywhere)** | Dormant sleep | Wakes the AMOLED display instantly without pressing physical buttons |
+| **Active PiP Card / Ringing `TIMER DONE!`** | Card or Alarm screen | Dismisses a standard answer card early or silences a ringing **`TIMER DONE!`** chime |
+
+### Physical Side Buttons & USB-C (Uncased Use & Power Recovery)
 
 Hold your Lyra Charm facing the **FRONT AMOLED screen** with the **USB-C port on your LEFT (9 o'clock)**:
 
 | Control | Location (Front View) | Action | What It Does |
 | :--- | :--- | :--- | :--- |
-| **`BOOT` Button (Talk)** | Lower-Right (~4 o'clock) | **Hold ≥ 0.3s** | Plays listening chime, shows `LISTENING...` with live `MM:SS` timer — supports **up to 5 minutes (300 seconds)** of continuous push-and-hold voice recording (`16 kHz` mono compressed on the fly with **4-bit IMA-ADPCM** into 8 MB OPI PSRAM); release to send and hear Lyra reply |
-| **`BOOT` Button** | Lower-Right (~4 o'clock) | **Quick Tap** | Wakes display from dormant sleep, dismisses an active PiP card early (keeping any active hardware timer ticking in the background), or silences a ringing **`TIMER DONE!`** chime |
-| **AMOLED Touchscreen** | Center Face | **Single Tap** | Cycles brain modes (**Local Gemma** → **Gemini AI Pro** → **Antigravity**), wakes from sleep, dismisses an active PiP card, or silences a ringing **`TIMER DONE!`** chime. On a running Timer card, tap **`HIDE`** to minimize to the amber **`TIMER m:ss`** pill on Lyra's avatar screen or **`CANCEL`** to stop the timer immediately; tap the **`TIMER m:ss`** pill anytime to reopen the card and cancel directly on the charm *(in addition to voice cancellation like `"Cancel my timer"`)* |
-| **`PWR` Button (Power)** | Upper-Right (~2 o'clock) | **Hold ~2s (when off)** | Powers on from battery |
-| **`PWR` Button (Power)** | Upper-Right (~2 o'clock) | **Hold ~6s (when on)** | Full hardware power-off via the AXP2101 PMU *(you can also trigger remote hardware **Shutdown** from the Desktop or Android companion app to save battery overnight!)* |
-| **USB-C Port** | Left Edge (9 o'clock) | Plug in cable | Charges the 320mAh LiPo battery, flashes firmware (`/dev/ttyACM0`), and links to **Lyra Charm Manager** |
+| **`BOOT` Button** *(uncased)* | Lower-Right (~4 o'clock) | **Hold ≥ 0.3s / Quick Tap** | Still supports physical hold-to-talk (up to `5:00` IMA-ADPCM) and quick-tap wake/dismiss when uncased |
+| **`PWR` Button** *(uncased)* | Upper-Right (~2 o'clock) | **Hold ~2s (off) / ~6s (on)** | Powers on from battery (~2s) or triggers full AXP2101 hardware power-off (~6s) when uncased |
+| **USB-C Port** | Left Edge (9 o'clock) | Plug in cable | Charges the 320mAh LiPo battery, flashes firmware (`/dev/ttyACM0`), links to **Lyra Charm Manager**, and **powers the charm back on** if full AXP2101 Hardware Shutdown was triggered from the Desktop/Android app while inside the capsule |
 
-> Interactive front/back diagram: open [`docs/lyra_button_guide.html`](lyra_button_guide.html) locally in any web browser to toggle between Front (Screen) and Back (Sticker) views.
+> Interactive visual guide: open [`docs/lyra_button_guide.html`](lyra_button_guide.html) locally in any web browser to explore the **Avatar Touch Zones**, **Listening Screen (`CANCEL` / `SEND` + 12-bar meter)**, and **Uncased Side Buttons**!
 
 ---
 

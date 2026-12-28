@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Lyra Charm Button &amp; Gesture Guide</title>
+  <title>Lyra Charm — 100% Buttonless Touchscreen &amp; Controls Guide</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     :root {
@@ -16,16 +16,16 @@
       --primary-foreground: #ffffff;
     }
     @keyframes pulseRing {
-      0%, 100% { opacity: 0.9; transform: scale(1); }
+      0%, 100% { opacity: 0.92; transform: scale(1); }
       50% { opacity: 0.35; transform: scale(1.16); }
     }
-    .boot-pulse {
+    .mic-pulse {
       transform-box: fill-box;
       transform-origin: center;
       animation: pulseRing 1.9s ease-in-out infinite;
     }
     .hotspot { cursor: pointer; transition: opacity 0.15s ease; }
-    .hotspot:hover { opacity: 0.92; }
+    .hotspot:hover { opacity: 0.9; }
     .action-card { transition: border-color 0.18s ease, background-color 0.18s ease; }
   </style>
 </head>
@@ -34,17 +34,21 @@
     <!-- Top compact control bar -->
     <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
       <div class="flex items-center gap-2 text-xs">
-        <span class="font-semibold text-[var(--foreground)]">Lyra Charm Controls</span>
-        <span class="text-[var(--muted-foreground)] hidden sm:inline">· Hold USB-C on your left when facing the screen</span>
+        <span class="font-semibold text-[var(--foreground)]">Lyra Charm Touchscreen &amp; Controls</span>
+        <span class="text-[var(--muted-foreground)] hidden sm:inline">· 100% buttonless inside Constellation Capsule</span>
       </div>
-      <div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-0.5 text-xs" role="tablist" aria-label="Charm orientation">
-        <button id="btn-front" type="button" onclick="setView('front')"
+      <div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-0.5 text-xs" role="tablist" aria-label="Charm control views">
+        <button id="btn-avatar" type="button" onclick="setView('avatar')"
           class="px-2.5 py-1 rounded-md font-medium transition-colors">
-          Front (Screen)
+          Avatar (Touch)
         </button>
-        <button id="btn-back" type="button" onclick="setView('back')"
+        <button id="btn-listening" type="button" onclick="setView('listening')"
           class="px-2.5 py-1 rounded-md font-medium transition-colors">
-          Back (Sticker)
+          Listening Screen
+        </button>
+        <button id="btn-buttons" type="button" onclick="setView('buttons')"
+          class="px-2.5 py-1 rounded-md font-medium transition-colors">
+          Side Buttons (Uncased)
         </button>
       </div>
     </div>
@@ -53,12 +57,16 @@
     <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center min-w-0">
       <!-- Interactive Hardware SVG Diagram -->
       <div class="sm:col-span-6 flex flex-col items-center justify-center min-w-0">
-        <svg id="charm-svg" viewBox="0 0 360 270" class="w-full max-w-[350px] h-auto select-none" role="img" aria-label="Waveshare ESP32-S3 Lyra Charm button layout diagram">
+        <svg id="charm-svg" viewBox="0 0 360 280" class="w-full max-w-[355px] h-auto select-none" role="img" aria-label="Lyra Charm 100% buttonless touchscreen layout diagram">
           <defs>
             <linearGradient id="ringGlow" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stop-color="#2dd4bf" />
               <stop offset="50%" stop-color="#38bdf8" />
               <stop offset="100%" stop-color="#a855f7" />
+            </linearGradient>
+            <linearGradient id="listenRing" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#10b981" />
+              <stop offset="100%" stop-color="#2dd4bf" />
             </linearGradient>
             <radialGradient id="screenBg" cx="50%" cy="45%" r="55%">
               <stop offset="0%" stop-color="#172033" />
@@ -70,172 +78,196 @@
             </radialGradient>
           </defs>
 
-          <!-- ================= FRONT VIEW (Screen Facing You) ================= -->
-          <g id="view-front">
-            <!-- USB-C Cable Landmark (LEFT - 9 o'clock) -->
-            <g class="hotspot" onclick="selectControl('usbc')">
-              <rect x="34" y="121" width="44" height="28" rx="6" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
-              <rect x="14" y="129" width="22" height="12" rx="4" fill="#334155" />
-              <text x="56" y="139" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">USB-C</text>
-              <text x="48" y="164" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">Left edge</text>
+          <!-- ================= 1. AVATAR TOUCH VIEW (Default) ================= -->
+          <g id="view-avatar">
+            <!-- Capsule Bezel -->
+            <circle cx="180" cy="136" r="106" fill="url(#bezelGrad)" stroke="#475569" stroke-width="2" />
+            <circle cx="180" cy="136" r="94" fill="url(#screenBg)" stroke="url(#ringGlow)" stroke-width="4" />
+
+            <!-- Header -->
+            <text x="180" y="72" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Lyra</text>
+            <text x="180" y="85" text-anchor="middle" fill="#38bdf8" font-size="9.5">100% · Home-WiFi</text>
+
+            <!-- Tap Avatar + Glowing Mic Badge (Talk) -->
+            <g class="hotspot" onclick="selectControl('talk')">
+              <circle cx="180" cy="130" r="34" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6" />
+              <path d="M156 128 C156 102 204 102 204 128 C205 140 199 146 195 144 C194 123 166 123 165 144 C161 146 155 140 156 128 Z" fill="#c4b5fd" />
+              <circle cx="180" cy="132" r="16" fill="#fde6d8" />
+              <circle cx="174" cy="130" r="2.3" fill="#1e293b" />
+              <circle cx="186" cy="130" r="2.3" fill="#1e293b" />
+              <path d="M175 138 Q180 142 185 138" fill="none" stroke="#be185d" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M193 115 L195 119 L199 121 L195 123 L193 127 L191 123 L187 121 L191 119 Z" fill="#fbbf24" />
+
+              <!-- Glowing Mic Badge at lower-right of avatar -->
+              <circle cx="212" cy="154" r="18" fill="none" stroke="#2dd4bf" stroke-width="1.8" class="mic-pulse" />
+              <circle cx="212" cy="154" r="14" fill="#0b1120" stroke="#2dd4bf" stroke-width="2" />
+              <!-- Vector Microphone Glyph -->
+              <rect x="209" y="146" width="6" height="9" rx="3" fill="#f8fafc" />
+              <path d="M206 152 A6 6 0 0 0 218 152" fill="none" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round" />
+              <line x1="212" y1="158" x2="212" y2="162" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round" />
+              <line x1="208.5" y1="162" x2="215.5" y2="162" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round" />
+
+              <!-- Callout to Mic -->
+              <line x1="227" y1="146" x2="292" y2="112" stroke="#2dd4bf" stroke-width="1.6" />
+              <rect x="278" y="88" width="76" height="30" rx="7" fill="#14b8a6" fill-opacity="0.18" stroke="#2dd4bf" stroke-width="1.4" />
+              <text x="316" y="101" text-anchor="middle" fill="#2dd4bf" font-size="10" font-weight="800">TAP AVATAR</text>
+              <text x="316" y="113" text-anchor="middle" fill="#f8fafc" font-size="9.5">Start Talking</text>
             </g>
 
-            <!-- Outer Bezel -->
-            <circle cx="176" cy="135" r="102" fill="url(#bezelGrad)" stroke="#475569" stroke-width="2" />
-
-            <!-- Physical Side Buttons on RIGHT edge (Front View) -->
-            <!-- PWR: Upper-Right (~2 o'clock) -->
-            <g class="hotspot" onclick="selectControl('pwr')">
-              <rect id="front-pwr-btn" x="262" y="70" width="14" height="28" rx="4"
-                    transform="rotate(-28 269 84)" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.5" />
-              <line x1="276" y1="78" x2="300" y2="58" stroke="#f59e0b" stroke-width="1.8" />
-              <circle cx="300" cy="58" r="3" fill="#f59e0b" />
-              <rect x="303" y="44" width="52" height="26" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-width="1.4" />
-              <text x="329" y="61" text-anchor="middle" fill="#f59e0b" font-size="12" font-weight="700">PWR</text>
+            <!-- Background Amber TIMER Pill -->
+            <g class="hotspot" onclick="selectControl('pills')">
+              <rect x="134" y="172" width="92" height="19" rx="9.5" fill="#451a03" stroke="#f59e0b" stroke-width="1.3" />
+              <text x="180" y="185" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="700">TIMER 0:45</text>
             </g>
 
-            <!-- TF Slot: Mid-Right (~3 o'clock) -->
-            <rect x="275" y="124" width="7" height="22" rx="2" fill="#475569" />
-            <text x="312" y="139" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">TF Slot</text>
-            <line x1="283" y1="135" x2="291" y2="135" stroke="var(--muted-foreground)" stroke-width="1.2" stroke-dasharray="2,2" />
-
-            <!-- BOOT (TALK): Lower-Right (~4 o'clock) -->
-            <g class="hotspot" onclick="selectControl('boot')">
-              <circle cx="269" cy="186" r="18" fill="none" stroke="#2dd4bf" stroke-width="2" class="boot-pulse" />
-              <rect id="front-boot-btn" x="262" y="172" width="15" height="30" rx="4"
-                    transform="rotate(28 269 187)" fill="#14b8a6" stroke="#ccfbf1" stroke-width="1.8" />
-              <line x1="277" y1="193" x2="297" y2="213" stroke="#14b8a6" stroke-width="2" />
-              <circle cx="297" cy="213" r="3.5" fill="#14b8a6" />
-              <rect x="276" y="217" width="80" height="40" rx="8" fill="#14b8a6" fill-opacity="0.18" stroke="#14b8a6" stroke-width="1.8" />
-              <text x="316" y="234" text-anchor="middle" fill="#14b8a6" font-size="12" font-weight="800">BOOT</text>
-              <text x="316" y="249" text-anchor="middle" fill="var(--foreground)" font-size="11" font-weight="600">Hold to Talk</text>
+            <!-- Bottom Mode Pill with Chevrons -->
+            <g class="hotspot" onclick="selectControl('pills')">
+              <rect x="116" y="196" width="128" height="22" rx="11" fill="#0f172a" stroke="#4285f4" stroke-width="1.5" />
+              <text x="180" y="210" text-anchor="middle" fill="#e2e8f0" font-size="9.5" font-weight="700">&lt;  GEMINI AI PRO  &gt;</text>
             </g>
 
-            <!-- AMOLED Screen + Touch Target -->
-            <g class="hotspot" onclick="selectControl('screen')">
-              <circle cx="176" cy="135" r="88" fill="url(#screenBg)" stroke="url(#ringGlow)" stroke-width="4" />
-              <!-- Status header -->
-              <text x="176" y="76" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Lyra</text>
-              <text x="176" y="90" text-anchor="middle" fill="#38bdf8" font-size="10">100% · Home-WiFi</text>
-              <!-- Lyra Avatar Silhouette -->
-              <circle cx="176" cy="132" r="28" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" />
-              <path d="M156 130 C156 108 196 108 196 130 C197 140 192 145 189 144 C188 126 164 126 163 144 C160 145 155 140 156 130 Z" fill="#c4b5fd" />
-              <circle cx="176" cy="133" r="14" fill="#fde6d8" />
-              <circle cx="171" cy="132" r="2.1" fill="#1e293b" />
-              <circle cx="181" cy="132" r="2.1" fill="#1e293b" />
-              <path d="M172 139 Q176 143 180 139" fill="none" stroke="#be185d" stroke-width="1.6" stroke-linecap="round" />
-              <path d="M187 119 L189 123 L193 125 L189 127 L187 131 L185 127 L181 125 L185 123 Z" fill="#fbbf24" />
-              <!-- Mode Pill -->
-              <rect x="131" y="170" width="90" height="22" rx="11" fill="#0f172a" stroke="#2dd4bf" stroke-width="1.4" />
-              <text x="176" y="185" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">LOCAL GEMMA</text>
-              <text x="176" y="255" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">Tap Screen: Cycle Mode / Wake</text>
-            </g>
+            <text x="180" y="264" text-anchor="middle" fill="var(--muted-foreground)" font-size="10.5">Tap Avatar/Mic to Talk · Tap Bottom Pill for Mode</text>
           </g>
 
-          <!-- ================= BACK VIEW (Sticker Facing You) ================= -->
-          <g id="view-back" style="display: none;">
-            <g class="hotspot" onclick="selectControl('usbc')">
-              <rect x="282" y="121" width="44" height="28" rx="6" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
-              <rect x="324" y="129" width="22" height="12" rx="4" fill="#334155" />
-              <text x="304" y="139" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">USB-C</text>
-              <text x="312" y="164" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">Right edge</text>
+          <!-- ================= 2. LISTENING SCREEN VIEW ================= -->
+          <g id="view-listening" style="display: none;">
+            <circle cx="180" cy="136" r="106" fill="url(#bezelGrad)" stroke="#475569" stroke-width="2" />
+            <circle cx="180" cy="136" r="94" fill="url(#screenBg)" stroke="url(#listenRing)" stroke-width="4" />
+
+            <!-- Top LISTENING header -->
+            <text x="180" y="70" text-anchor="middle" fill="#2dd4bf" font-size="11" font-weight="800">● LISTENING...</text>
+
+            <!-- Frosted Card (Tap upper card also sends!) -->
+            <g class="hotspot" onclick="selectControl('listening')">
+              <rect x="110" y="80" width="140" height="92" rx="14" fill="#111827" fill-opacity="0.92" stroke="#2dd4bf" stroke-width="1.2" />
+              <text x="180" y="97" text-anchor="middle" fill="#94a3b8" font-size="9" font-weight="700">LOCAL GEMMA</text>
+              <text x="180" y="118" text-anchor="middle" fill="#f8fafc" font-size="16" font-weight="800" font-family="monospace">0:14 / 5:00</text>
+              <!-- 12-Bar Live Audio Level Meter -->
+              <rect x="128" y="138" width="6" height="12" rx="2" fill="#10b981" />
+              <rect x="137" y="132" width="6" height="18" rx="2" fill="#10b981" />
+              <rect x="146" y="128" width="6" height="22" rx="2" fill="#2dd4bf" />
+              <rect x="155" y="124" width="6" height="26" rx="2" fill="#2dd4bf" />
+              <rect x="164" y="129" width="6" height="21" rx="2" fill="#2dd4bf" />
+              <rect x="173" y="123" width="6" height="27" rx="2" fill="#34d399" />
+              <rect x="182" y="126" width="6" height="24" rx="2" fill="#2dd4bf" />
+              <rect x="191" y="131" width="6" height="19" rx="2" fill="#10b981" />
+              <rect x="200" y="136" width="6" height="14" rx="2" fill="#1e293b" />
+              <rect x="209" y="139" width="6" height="11" rx="2" fill="#1e293b" />
+              <rect x="218" y="142" width="6" height="8" rx="2" fill="#1e293b" />
+              <rect x="227" y="144" width="6" height="6" rx="2" fill="#1e293b" />
+              <text x="180" y="165" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="600">TAP SEND WHEN DONE</text>
             </g>
 
-            <circle cx="184" cy="135" r="102" fill="#18181b" stroke="#52525b" stroke-width="2" />
+            <!-- Lower CANCEL and SEND buttons -->
+            <g class="hotspot" onclick="selectControl('listening')">
+              <rect x="112" y="180" width="64" height="24" rx="12" fill="#3f151b" stroke="#ef4444" stroke-width="1.6" />
+              <text x="144" y="195" text-anchor="middle" fill="#fca5a5" font-size="10" font-weight="800">CANCEL</text>
 
-            <!-- PWR: Upper-Left (~10 o'clock) -->
-            <g class="hotspot" onclick="selectControl('pwr')">
-              <rect x="84" y="70" width="14" height="28" rx="4"
-                    transform="rotate(28 91 84)" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.5" />
-              <line x1="84" y1="78" x2="60" y2="58" stroke="#f59e0b" stroke-width="1.8" />
-              <circle cx="60" cy="58" r="3" fill="#f59e0b" />
-              <rect x="5" y="44" width="52" height="26" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-width="1.4" />
-              <text x="31" y="61" text-anchor="middle" fill="#f59e0b" font-size="12" font-weight="700">PWR</text>
+              <rect x="184" y="180" width="64" height="24" rx="12" fill="#064e3b" stroke="#10b981" stroke-width="1.6" />
+              <text x="216" y="195" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="800">SEND</text>
             </g>
 
-            <!-- TF Slot: Mid-Left (~9 o'clock) -->
-            <rect x="78" y="124" width="7" height="22" rx="2" fill="#52525b" />
-            <text x="44" y="139" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">TF Slot</text>
-            <line x1="66" y1="135" x2="76" y2="135" stroke="var(--muted-foreground)" stroke-width="1.2" stroke-dasharray="2,2" />
+            <text x="180" y="264" text-anchor="middle" fill="var(--muted-foreground)" font-size="10.5">Live 12-Bar Mic Meter · Tap SEND or CANCEL</text>
+          </g>
 
-            <!-- BOOT (TALK): Lower-Left (~8 o'clock) -->
-            <g class="hotspot" onclick="selectControl('boot')">
-              <circle cx="91" cy="186" r="18" fill="none" stroke="#2dd4bf" stroke-width="2" class="boot-pulse" />
-              <rect x="83" y="172" width="15" height="30" rx="4"
-                    transform="rotate(-28 91 187)" fill="#14b8a6" stroke="#ccfbf1" stroke-width="1.8" />
-              <line x1="83" y1="193" x2="63" y2="213" stroke="#14b8a6" stroke-width="2" />
-              <circle cx="63" cy="213" r="3.5" fill="#14b8a6" />
-              <rect x="4" y="217" width="80" height="40" rx="8" fill="#14b8a6" fill-opacity="0.18" stroke="#14b8a6" stroke-width="1.8" />
-              <text x="44" y="234" text-anchor="middle" fill="#14b8a6" font-size="12" font-weight="800">BOOT</text>
-              <text x="44" y="249" text-anchor="middle" fill="var(--foreground)" font-size="11" font-weight="600">Hold to Talk</text>
+          <!-- ================= 3. SIDE BUTTONS (UNCASED) ================= -->
+          <g id="view-buttons" style="display: none;">
+            <g class="hotspot" onclick="selectControl('power')">
+              <rect x="34" y="122" width="44" height="28" rx="6" fill="#1e293b" stroke="#64748b" stroke-width="1.5" />
+              <rect x="14" y="130" width="22" height="12" rx="4" fill="#334155" />
+              <text x="56" y="140" text-anchor="middle" fill="#e2e8f0" font-size="10" font-weight="700">USB-C</text>
+              <text x="48" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="10">Left edge</text>
             </g>
 
-            <rect x="144" y="54" width="22" height="14" rx="2" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1" />
-            <text x="155" y="79" text-anchor="middle" fill="#f87171" font-size="10" font-weight="700">SPK</text>
-            <circle cx="184" cy="60" r="6" fill="#27272a" stroke="#71717a" stroke-width="1.2" />
-            <rect x="202" y="54" width="22" height="14" rx="2" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1" />
-            <text x="213" y="79" text-anchor="middle" fill="#4ade80" font-size="10" font-weight="700">BAT</text>
+            <circle cx="176" cy="136" r="102" fill="url(#bezelGrad)" stroke="#475569" stroke-width="2" />
+            <circle cx="176" cy="136" r="88" fill="url(#screenBg)" stroke="url(#ringGlow)" stroke-width="3.5" />
+            <text x="176" y="132" text-anchor="middle" fill="#e2e8f0" font-size="12" font-weight="700">Uncased Puck</text>
+            <text x="176" y="149" text-anchor="middle" fill="#94a3b8" font-size="10">Physical buttons optional</text>
 
-            <rect x="114" y="88" width="140" height="96" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
-            <rect x="119" y="94" width="18" height="22" rx="3" fill="#dc2626" />
-            <text x="128" y="109" text-anchor="middle" fill="#ffffff" font-size="8" font-weight="700">PWR</text>
-            <rect x="119" y="122" width="18" height="24" rx="3" fill="#16a34a" />
-            <text x="128" y="137" text-anchor="middle" fill="#ffffff" font-size="8" font-weight="700">TF</text>
-            <rect x="119" y="152" width="18" height="24" rx="3" fill="#b45309" />
-            <text x="128" y="167" text-anchor="middle" fill="#ffffff" font-size="7" font-weight="700">BOOT</text>
+            <!-- PWR: Upper-Right (~2 o'clock) -->
+            <g class="hotspot" onclick="selectControl('power')">
+              <rect x="262" y="71" width="14" height="28" rx="4" transform="rotate(-28 269 85)" fill="#f59e0b" stroke="#fef3c7" stroke-width="1.5" />
+              <line x1="276" y1="79" x2="300" y2="59" stroke="#f59e0b" stroke-width="1.8" />
+              <rect x="303" y="45" width="52" height="26" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-width="1.4" />
+              <text x="329" y="62" text-anchor="middle" fill="#f59e0b" font-size="11.5" font-weight="700">PWR</text>
+            </g>
 
-            <text x="192" y="130" text-anchor="middle" fill="#dc2626" font-size="13" font-weight="800">ESP32-S3</text>
-            <text x="192" y="145" text-anchor="middle" fill="#334155" font-size="10" font-weight="600">AMOLED-1.75</text>
-            <text x="192" y="164" text-anchor="middle" fill="#64748b" font-size="9">Match sticker labels</text>
-            <text x="184" y="255" text-anchor="middle" fill="var(--muted-foreground)" font-size="11">Back View: BOOT is lower-left</text>
+            <!-- TF Slot -->
+            <rect x="275" y="125" width="7" height="22" rx="2" fill="#475569" />
+            <text x="312" y="140" text-anchor="middle" fill="var(--muted-foreground)" font-size="10.5">TF Slot</text>
+
+            <!-- BOOT: Lower-Right (~4 o'clock) -->
+            <g class="hotspot" onclick="selectControl('power')">
+              <rect x="262" y="173" width="15" height="30" rx="4" transform="rotate(28 269 188)" fill="#14b8a6" stroke="#ccfbf1" stroke-width="1.8" />
+              <line x1="277" y1="194" x2="297" y2="214" stroke="#14b8a6" stroke-width="2" />
+              <rect x="276" y="218" width="80" height="36" rx="8" fill="#14b8a6" fill-opacity="0.18" stroke="#14b8a6" stroke-width="1.6" />
+              <text x="316" y="233" text-anchor="middle" fill="#14b8a6" font-size="11" font-weight="800">BOOT</text>
+              <text x="316" y="246" text-anchor="middle" fill="var(--foreground)" font-size="10">Hold to Talk</text>
+            </g>
+
+            <text x="176" y="264" text-anchor="middle" fill="var(--muted-foreground)" font-size="10.5">Inside Capsule: Plug USB-C briefly to power on</text>
           </g>
         </svg>
       </div>
 
       <!-- Right Column: Clear Action Cheat Sheet -->
       <div class="sm:col-span-6 space-y-2 min-w-0 text-xs">
-        <button id="card-boot" type="button" onclick="selectControl('boot')"
+        <button id="card-talk" type="button" onclick="selectControl('talk'); setView('avatar');"
           class="action-card w-full text-left rounded-xl border p-2.5 bg-[var(--card)] border-[var(--primary)]">
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="font-bold text-[var(--foreground)] flex items-center gap-1.5">
               <span class="inline-block w-2.5 h-2.5 rounded-full bg-teal-400"></span>
-              BOOT Button <span class="text-teal-500 font-semibold">(Talk)</span>
+              Tap Lyra's Avatar / Mic Badge
             </span>
-            <span id="loc-boot" class="text-[11px] font-mono text-[var(--muted-foreground)]">Lower-Right</span>
+            <span class="text-[11px] font-mono text-teal-400">Start Talking</span>
+          </div>
+          <p class="text-[var(--muted-foreground)] leading-snug">
+            Starts continuous 4-bit IMA-ADPCM voice recording (<strong class="text-[var(--foreground)]">up to 5:00 / 300s</strong>) with a live 12-bar audio level meter and <code class="text-[var(--foreground)]">m:ss / 5:00</code> timer.
+          </p>
+        </button>
+
+        <button id="card-listening" type="button" onclick="selectControl('listening'); setView('listening');"
+          class="action-card w-full text-left rounded-xl border p-2.5 bg-[var(--card)] border-[var(--card-border)]">
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <span class="font-bold text-[var(--foreground)] flex items-center gap-1.5">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+              Listening Screen: SEND / CANCEL
+            </span>
+            <span class="text-[11px] font-mono text-emerald-400">While Recording</span>
           </div>
           <ul class="space-y-1 text-[var(--muted-foreground)] leading-snug">
-            <li><strong class="text-[var(--foreground)]">Hold &ge; 0.3s:</strong> Wait for chime + <em>LISTENING...</em>, hold &amp; speak continuously for <strong>up to 5 minutes (300s)</strong> (16 kHz mono 4-bit IMA-ADPCM in 8 MB PSRAM), release to send &amp; hear Ursa reply.</li>
-            <li><strong class="text-[var(--foreground)]">Quick Tap:</strong> Wake from sleep or dismiss an answer card early.</li>
+            <li><strong class="text-[var(--foreground)]">Tap SEND (or upper card):</strong> Stop and send immediately to the active brain.</li>
+            <li><strong class="text-[var(--foreground)]">Tap CANCEL:</strong> Discard recording cleanly without sending.</li>
           </ul>
         </button>
 
-        <button id="card-screen" type="button" onclick="selectControl('screen')"
+        <button id="card-pills" type="button" onclick="selectControl('pills'); setView('avatar');"
           class="action-card w-full text-left rounded-xl border p-2.5 bg-[var(--card)] border-[var(--card-border)]">
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="font-bold text-[var(--foreground)] flex items-center gap-1.5">
               <span class="inline-block w-2.5 h-2.5 rounded-full bg-sky-400"></span>
-              Touchscreen (AMOLED)
+              Bottom Mode Pill &amp; Amber Timer Pill
             </span>
-            <span class="text-[11px] font-mono text-[var(--muted-foreground)]">Center Face</span>
+            <span class="text-[11px] font-mono text-sky-400">Avatar Screen</span>
           </div>
           <ul class="space-y-1 text-[var(--muted-foreground)] leading-snug">
-            <li><strong class="text-[var(--foreground)]">Tap Face:</strong> Cycle Local Gemma &rarr; Gemini AI Pro &rarr; Antigravity.</li>
-            <li><strong class="text-[var(--foreground)]">Tap Card / Asleep:</strong> Dismiss answer card or wake display.</li>
+            <li><strong class="text-[var(--foreground)]">Tap <code>&lt; MODE &gt;</code> Pill:</strong> Cycle Local Gemma &rarr; Gemini AI Pro &rarr; Antigravity.</li>
+            <li><strong class="text-[var(--foreground)]">Tap Amber <code>TIMER m:ss</code> Pill:</strong> Reopen running timer card (<code>HIDE</code> / <code>CANCEL</code>).</li>
           </ul>
         </button>
 
-        <button id="card-pwr" type="button" onclick="selectControl('pwr')"
+        <button id="card-power" type="button" onclick="selectControl('power'); setView('buttons');"
           class="action-card w-full text-left rounded-xl border p-2.5 bg-[var(--card)] border-[var(--card-border)]">
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="font-bold text-[var(--foreground)] flex items-center gap-1.5">
               <span class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-              PWR Button <span class="text-amber-500 font-semibold">(Power)</span>
+              Sleep Wake, Shutdown &amp; Uncased Buttons
             </span>
-            <span id="loc-pwr" class="text-[11px] font-mono text-[var(--muted-foreground)]">Upper-Right</span>
+            <span class="text-[11px] font-mono text-amber-400">Power</span>
           </div>
           <ul class="space-y-1 text-[var(--muted-foreground)] leading-snug">
-            <li><strong class="text-[var(--foreground)]">Hold ~2s (off):</strong> Power on from battery.</li>
-            <li><strong class="text-[var(--foreground)]">Hold ~6s (on):</strong> Full hardware power off (AXP2101) — or tap <em>Shutdown</em> in the Desktop/Android app.</li>
+            <li><strong class="text-[var(--foreground)]">Tap Dark Screen:</strong> Wake instantly from dormant sleep (no buttons needed).</li>
+            <li><strong class="text-[var(--foreground)]">After Hardware Shutdown:</strong> Briefly plug in <strong>USB-C</strong> to power back on inside the capsule. Physical <code>BOOT</code>/<code>PWR</code> also work when uncased.</li>
           </ul>
         </button>
       </div>
@@ -243,44 +275,23 @@
   </div>
 
   <script>
-    let currentView = 'front';
-    let currentControl = 'boot';
-
     function setView(view) {
-      currentView = view;
-      const frontEl = document.getElementById('view-front');
-      const backEl = document.getElementById('view-back');
-      const btnFront = document.getElementById('btn-front');
-      const btnBack = document.getElementById('btn-back');
-      const locBoot = document.getElementById('loc-boot');
-      const locPwr = document.getElementById('loc-pwr');
-
-      if (view === 'front') {
-        frontEl.style.display = '';
-        backEl.style.display = 'none';
-        btnFront.className = 'px-2.5 py-1 rounded-md font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors';
-        btnBack.className = 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors';
-        locBoot.textContent = 'Lower-Right';
-        locPwr.textContent = 'Upper-Right';
-      } else {
-        frontEl.style.display = 'none';
-        backEl.style.display = '';
-        btnBack.className = 'px-2.5 py-1 rounded-md font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors';
-        btnFront.className = 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors';
-        locBoot.textContent = 'Lower-Left';
-        locPwr.textContent = 'Upper-Left';
-      }
+      const views = ['avatar', 'listening', 'buttons'];
+      views.forEach((v) => {
+        const g = document.getElementById('view-' + v);
+        const btn = document.getElementById('btn-' + v);
+        if (g) g.style.display = (v === view) ? '' : 'none';
+        if (btn) {
+          btn.className = (v === view)
+            ? 'px-2.5 py-1 rounded-md font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] transition-colors'
+            : 'px-2.5 py-1 rounded-md font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors';
+        }
+      });
     }
 
     function selectControl(ctrl) {
-      currentControl = ctrl;
-      const map = {
-        boot: 'card-boot',
-        screen: 'card-screen',
-        pwr: 'card-pwr',
-      };
-      Object.entries(map).forEach(([key, id]) => {
-        const el = document.getElementById(id);
+      ['talk', 'listening', 'pills', 'power'].forEach((key) => {
+        const el = document.getElementById('card-' + key);
         if (!el) return;
         if (key === ctrl) {
           el.classList.remove('border-[var(--card-border)]');
@@ -292,8 +303,8 @@
       });
     }
 
-    setView('front');
-    selectControl('boot');
+    setView('avatar');
+    selectControl('talk');
   </script>
 </body>
 </html>

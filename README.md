@@ -10,7 +10,7 @@ I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$29
 
 **Lyra Charm** is the full open-source hardware + software ecosystem I built to make that real:
 
-- **Up to 5 minutes (300 seconds) of continuous push-and-hold voice recording:** Hold the side **`BOOT`** button and speak naturally for **up to 5 minutes straight** — audio is captured at `16 kHz` mono and compressed on the fly with **4-bit IMA-ADPCM** into 8 MB OPI PSRAM (~2.4 MB max) with a live `MM:SS` timer on the AMOLED display, then transcribed and answered with glanceable circular PiP cards.
+- **100% buttonless touchscreen voice controls (up to 5 minutes continuous recording):** Designed for the 3D-printed Constellation Capsule — **tap Lyra's avatar / glowing Mic badge** to start speaking continuously for **up to 5 minutes (`5:00`)** (`16 kHz` mono compressed on the fly with **4-bit IMA-ADPCM** into 8 MB OPI PSRAM, live 12-bar audio level meter, and `m:ss / 5:00` timer), tap **`SEND`** (or upper card) to send or **`CANCEL`** to discard, tap the bottom Mode Pill to switch brains, and tap a dark screen to wake from dormant sleep *(physical `BOOT` / `PWR` side buttons still work identically when uncased)*.
 - **Fast, private local intelligence at home (`Local Gemma`):** Short everyday questions, voice timers, unit conversions, and private notes run 100% locally on your own desktop via **Ollama + `gemma4:12b`** at zero cloud cost.
 - **Full cloud intelligence anywhere (`Gemini AI Pro`):** Complex reasoning, live web search (**Google Search Grounding**), live weather cards, Google Workspace lookups (Calendar, Drive, Tasks, Gmail), and warm conversational speech powered by **`gemini-4-helium`** and Gemini Live's **`Ursa`** voice — with automatic **Direct Cloud fallback** so **Gemini AI Pro keeps working even when your home PC or Tailscale tunnel is offline**, and a **lossless framed Pixel 5G ↔ BLE 5.0 voice relay** (with automatic off-Wi-Fi activation and zero Wi-Fi Hotspot or Bluetooth Tethering needed on the go).
 - **Agentic workflow handoffs (`Antigravity`):** Multi-step coding, repository debugging, and research tasks queue safely into a persistent SQLite **Antigravity Harness** and dispatch straight to your desktop agent sidebar.
@@ -22,7 +22,7 @@ I wanted a pocket-sized, voice-first wearable AI companion inspired by the **$29
 
 ```mermaid
 flowchart LR
-    Charm["Lyra ESP32-S3 Charm<br/>1.75-inch AMOLED · Dual Mic · Speaker<br/>Up to 5-min Push-and-Hold Voice · BLE 5.0 · Wi-Fi"]
+    Charm["Lyra ESP32-S3 Charm<br/>1.75-inch AMOLED · Dual Mic · Speaker<br/>Buttonless Touch 5-min Voice · BLE 5.0 · Wi-Fi"]
 
     subgraph Phone["On-the-Go Phone Companion"]
         Pixel["Android Companion App<br/>Lossless Framed BLE 5.0 Relay · Auto On/Off<br/>Cellular-Direct 5G · Zero Hotspot or BT Tethering"]
@@ -56,21 +56,32 @@ flowchart LR
 
 ## Voice Controls & Glanceable AMOLED Cards
 
-- **Hold `BOOT` (lower-right button) — Up to 5 Minutes (300s) Continuous Recording:** Hold for `>= 0.3s` until the listening chime sounds and `LISTENING...` appears, then speak continuously for **up to 5 minutes (`5:00`)** (`16 kHz` mono, **4-bit IMA-ADPCM** in 8 MB OPI PSRAM). Release to send and hear Lyra speak back over the 8Ω 2W speaker.
+### 100% Buttonless Touchscreen Controls (Capsule-Ready)
+
+Every interaction works directly on the circular 1.75-inch AMOLED touchscreen — no recessed side buttons needed inside the 3D-printed Constellation Capsule:
+
+- **Tap Lyra's Avatar / Glowing Mic Badge:** Start voice recording (**up to 5 minutes / `5:00`** continuous `16 kHz` mono **4-bit IMA-ADPCM** capture in 8 MB OPI PSRAM) with a live **12-bar audio level meter** and **`m:ss / 5:00`** timer on screen.
+- **Tap `SEND` (lower-right) or Upper Listening Card:** Stop recording and send immediately to the active brain (`Local Gemma`, `Gemini 4 Helium`, or `Antigravity`).
+- **Tap `CANCEL` (lower-left):** Discard the recording cleanly without sending.
+- **Tap Bottom Mode Pill (`< LOCAL GEMMA >` / `< GEMINI AI PRO >` / `< ANTIGRAVITY >`):** Switch cleanly between Lyra's three brain modes.
+- **Tap Amber `TIMER m:ss` Pill:** Reopen an active background timer card with on-screen **`HIDE`** and **`CANCEL`** touch buttons.
+- **Tap Dark Screen (Dormant Sleep):** Wake the AMOLED display instantly without pressing physical buttons.
+- **Physical Buttons & Hardware Power-Off:** Physical **`BOOT`** (hold-to-talk / quick-tap) and **`PWR`** still work identically when uncased. Trigger **`⏻ Shutdown`** in the Desktop/Android companion app (or hold **`PWR`** ~6s when uncased) for full AXP2101 hardware power-off overnight — if powered off inside the capsule, **briefly plugging in USB-C** powers the charm right back on.
+
+### Glanceable Circular AMOLED PiP Cards & Relay
+
 - **Glanceable Circular AMOLED PiP Cards:** Every voice turn returns structured circular-AMOLED card metadata (`X-Lyra-Card-Kind`, `X-Lyra-Card-Title`, `X-Lyra-Card-Value`, `X-Lyra-Card-Sub` over HTTP/HTTPS, and `show_card` over BLE/USB-C) that renders cleanly inside the 466×466 round display while Lyra speaks. Standard answer cards (**Weather**, **Local Gemma**, **Gemini**) remain readable for the full **8-second `card_timeout_sec` *after* Lyra finishes speaking**, then auto-return to her animated avatar (or dismiss immediately on screen tap):
   - **Native On-Device ESP32-S3 Timers & Chime (`kind="timer"`, `X-Lyra-Timer-Sec` / `X-Lyra-Timer-Label`):** Spoken requests like *"Set a 2 minute timer for tea"* work across Home LAN, Tailscale HTTPS, and Android 5G BLE relay (zero cloud cost), starting a **native hardware countdown directly on the ESP32-S3** (also mirrored in `lyra-bridge` / Desktop Dashboard). The charm displays a **live ticking countdown card** with on-screen **`HIDE`** and **`CANCEL`** touch buttons (never auto-dismissing after 8s): tap **`HIDE`** (or ask another question like Local Gemma or Gemini Weather) to keep the timer running in the background with an amber **`TIMER m:ss`** pill on Lyra's avatar screen, and tap that **`TIMER m:ss`** pill anytime to reopen the timer card and tap **`CANCEL`** directly on the charm (or cancel by voice with *"Cancel my timer"*). Active timers prevent dormant sleep, and at **`0:00`** the charm wakes the display with a **`TIMER DONE!`** card and plays a **real melodic chime directly on the ES8311 speaker** — even offline or away from home after setting! Tap anywhere to silence.
   - **Local Gemma Cards (`kind="fact"` / `"gemma"`):** Concise factual replies (e.g., *"How many inches are in a foot?"*) render a crisp Mint-Teal **Local Gemma** highlight card (`12 inches` / `1 foot = 12 inches`).
   - **Gemini AI Pro Weather & Knowledge Cards (`kind="weather"` / `"gemini"`):** Live weather queries (e.g., *"What is the weather tonight?"*) use Google Search Grounding + your configured home city to extract a structured Sapphire-Violet **Weather** card (e.g., `Austin Weather` · `58F - Clear` · `Low 43F - Light south breeze`) right on the charm — working across Home LAN, Tailscale HTTPS, Android BLE 5.0 relay, and Direct Cloud fallback.
-- **Tap Center Screen / Quick-Tap `BOOT`:** Cycle brain modes (**Local Gemma** → **Gemini AI Pro** → **Antigravity**), wake from dormant sleep, dismiss an active PiP card (while keeping any running hardware timer ticking in the background), or silence a ringing **`TIMER DONE!`** chime.
 - **Lossless Framed BLE 5.0 Relay, Locked-Screen Background Service & Auto-Relay on 5G:** Process-wide `LyraBridgeService` (`FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE`) owns the shared BLE 5.0 GATT connection and availability poller, so locking your phone or switching apps never drops the charm (showing a silent **Standby** notification on home Wi-Fi and flipping automatically to **5G ↔ BLE Relay Active** when the charm loses Wi-Fi / `relay_needed: true`, then auto-pausing 10s after rejoining Wi-Fi). During active voice turns (~5–15s), a bounded partial `WakeLock` keeps the CPU awake through **6-byte sequence-framed IMA-ADPCM** upload (`CONNECTION_PRIORITY_HIGH` + windowed selective-repeat ACKs for zero dropped audio packets), cellular-direct **Tailscale Funnel HTTPS** routing (skipping RFC1918 LAN IPs on 5G), and reliable ACKed **`WRITE_TYPE_DEFAULT`** reply streaming — releasing immediately afterward. Tap the one-tap **Background · Unrestricted / Tap to Exempt Doze** pill in the Android app to set *Unrestricted* battery usage so Android Doze never throttles background 5G relay while locked in your pocket.
 - **Per-Mode Conversation Memory:** `lyra-bridge` maintains separate 6-turn short-term memory buffers per brain mode (`Local Gemma`, `Gemini AI Pro`, and `Antigravity`) so follow-up questions remember context within a mode without bleeding history when switching models.
-- **Hardware Power-Off:** Hold **`PWR`** (~6s) or click **`⏻ Shutdown`** in the Desktop/Android companion app for clean AXP2101 hardware shutdown overnight.
 
 ---
 
 ## Three Brain Modes
 
-Tap the center of the round AMOLED display — or switch from the Desktop or Android companion app — to move seamlessly between Lyra's three brains:
+Tap the bottom Mode Pill (`< LOCAL GEMMA >` / `< GEMINI AI PRO >` / `< ANTIGRAVITY >`) on the round AMOLED display — or switch from the Desktop or Android companion app — to move seamlessly between Lyra's three brains:
 
 | Mode | AMOLED Aura & Theme | Backend & Model | Best For | Offline / Cascade Behavior |
 | :--- | :--- | :--- | :--- | :--- |

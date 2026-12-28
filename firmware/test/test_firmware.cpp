@@ -1717,8 +1717,8 @@ void testInteractiveTimerTouchHideCancelAndReopenPill() {
     h.ui.tick(7000);
     EXPECT_EQ(h.ui.timerState().remaining_sec, static_cast<uint32_t>(40));
 
-    // (d) Tap avatar face OUTSIDE the TIMER pill (center x=233, y=220): cycles mode, preserves bg timer!
-    EXPECT_EQ(h.ui.handleTouchTap(233, 220, 7500), TouchAction::ModeCycled);
+    // (d) Tap bottom Mode Pill (x=233, y=382): cycles mode, preserves bg timer!
+    EXPECT_EQ(h.ui.handleTouchTap(233, 382, 7500), TouchAction::ModeCycled);
     EXPECT_EQ(h.ui.mode(), BrainMode::Gemini);
     EXPECT_FALSE(h.ui.isCardVisible());
     EXPECT_TRUE(h.ui.timerState().active);
@@ -1745,6 +1745,70 @@ void testInteractiveTimerTouchHideCancelAndReopenPill() {
     EXPECT_FALSE(h.ui.timerState().ringing);
     EXPECT_FALSE(h.ui.timerState().active);
     EXPECT_FALSE(h.ui.isCardVisible());
+}
+
+// ---------------------------------------------------------------------------
+// 27. Buttonless Touchscreen Voice Controls: Avatar/Mic Start, SEND/CANCEL, Mode Pill & Status
+// ---------------------------------------------------------------------------
+void testButtonlessTouchscreenVoiceControls() {
+    TestHarness h;
+    h.ui.setMode(BrainMode::Gemma);
+    h.sys_hal.now_ms = 5000;
+
+    // 1. Stray outer bezel tap -> TouchAction::None (no mode switch, no voice start)
+    EXPECT_EQ(h.ui.handleTouchTap(40, 40, 5000), TouchAction::None);
+    EXPECT_EQ(h.ui.handleTouchTap(233, 60, 5000), TouchAction::None);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemma);
+
+    // 2. Bottom Mode Pill tap -> cycles Gemma -> Gemini -> Antigravity -> Gemma
+    EXPECT_EQ(h.ui.handleTouchTap(233, 382, 5100), TouchAction::ModeCycled);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemini);
+    EXPECT_EQ(h.ui.handleTouchTap(140, 375, 5200), TouchAction::ModeCycled);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Antigravity);
+    EXPECT_EQ(h.ui.handleTouchTap(330, 380, 5300), TouchAction::ModeCycled);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemma);
+
+    // 3. Avatar center & floating Mic Badge tap -> VoiceStartRequested
+    EXPECT_EQ(h.ui.handleTouchTap(233, 226, 5400), TouchAction::VoiceStartRequested);
+    EXPECT_EQ(h.ui.handleTouchTap(306, 294, 5450), TouchAction::VoiceStartRequested);
+
+    // 4. Enter Listening state -> verify snapshot + get_status JSON "listening": true
+    h.ui.setListening(true, 0, 25, 5500);
+    EXPECT_TRUE(h.ui.isListening());
+    auto snap = h.ui.buildFrameSnapshot();
+    EXPECT_TRUE(snap.listening);
+    EXPECT_EQ(snap.listening_elapsed_sec, static_cast<uint32_t>(0));
+    EXPECT_EQ(snap.listening_level_pct, static_cast<uint8_t>(25));
+
+    h.ui.updateListeningProgress(7, 82);
+    snap = h.ui.buildFrameSnapshot();
+    EXPECT_EQ(snap.listening_elapsed_sec, static_cast<uint32_t>(7));
+    EXPECT_EQ(snap.listening_level_pct, static_cast<uint8_t>(82));
+
+    json::Value st;
+    bool        is_listening = false;
+    EXPECT_TRUE(json::parse(h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::UsbSerial), st));
+    EXPECT_TRUE(st.getBool("listening", is_listening) && is_listening);
+
+    // 5. While listening: right SEND button & upper card -> VoiceSendRequested; left CANCEL -> VoiceCancelRequested
+    EXPECT_EQ(h.ui.handleTouchTap(306, 350, 6000), TouchAction::VoiceSendRequested);
+    EXPECT_EQ(h.ui.handleTouchTap(233, 190, 6050), TouchAction::VoiceSendRequested);
+    EXPECT_EQ(h.ui.handleTouchTap(160, 350, 6100), TouchAction::VoiceCancelRequested);
+
+    // Exit listening -> get_status JSON "listening": false
+    h.ui.setListening(false, 0, 0, 6200);
+    EXPECT_FALSE(h.ui.isListening());
+    EXPECT_TRUE(json::parse(h.proto.handleCommandLine(R"({"cmd":"get_status"})", CommandSource::UsbSerial), st));
+    EXPECT_TRUE(st.getBool("listening", is_listening) && !is_listening);
+
+    // 6. With active background timer: TIMER pill reopens, Avatar still starts voice, Mode Pill still cycles!
+    h.ui.startTimer(60, "tea", 7000, /*show_card=*/false);
+    EXPECT_EQ(h.ui.handleTouchTap(233, 220, 7100), TouchAction::VoiceStartRequested);
+    EXPECT_EQ(h.ui.handleTouchTap(233, 382, 7200), TouchAction::ModeCycled);
+    EXPECT_EQ(h.ui.mode(), BrainMode::Gemini);
+    EXPECT_EQ(h.ui.handleTouchTap(233, 336, 7300), TouchAction::TimerReopened);
+    EXPECT_TRUE(h.ui.isCardVisible());
+    EXPECT_EQ(h.ui.currentCard().type, CardType::Timer);
 }
 
 }  // namespace
@@ -1779,6 +1843,7 @@ int main() {
     runTest("native_hardware_timer_lifecycle_and_post_speech_timeout", testNativeHardwareTimerLifecycleAndPostSpeechTimeout);
     runTest("framed_ble_audio_selective_repeat_and_relay_needed", testFramedBleAudioSelectiveRepeatAndRelayNeeded);
     runTest("interactive_timer_touch_hide_cancel_and_reopen_pill", testInteractiveTimerTouchHideCancelAndReopenPill);
+    runTest("buttonless_touchscreen_voice_controls", testButtonlessTouchscreenVoiceControls);
 
     std::cout << "============================================================\n";
     std::cout << "Summary: " << g_tests_passed << "/" << g_tests_run << " passed, "

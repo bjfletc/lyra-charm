@@ -129,20 +129,24 @@ size_t                g_ble_reply_adpcm_len   = 0;
 size_t                g_ble_reply_expected    = 0;
 
 uint64_t g_last_touch_ms         = 0;
-uint64_t g_last_boot_release_ms = 0;
-bool     g_boot_pressed         = false;
-bool     g_boot_woke_from_sleep = false;
-bool     g_boot_voice_handled   = false;
-uint64_t g_boot_press_ms        = 0;
-bool     g_voice_recording      = false;
+uint64_t g_last_boot_release_ms  = 0;
+bool     g_boot_pressed          = false;
+bool     g_boot_woke_from_sleep  = false;
+bool     g_boot_voice_handled    = false;
+uint64_t g_boot_press_ms         = 0;
+bool     g_voice_recording       = false;
+bool     g_voice_via_touch       = false;
 uint64_t g_voice_record_start_ms = 0;
-uint32_t g_voice_last_sec_shown = 0;
-uint8_t* g_voice_adpcm_buf      = nullptr;
-size_t   g_voice_adpcm_cap      = 0;
+uint64_t g_voice_last_meter_ms   = 0;
+uint32_t g_voice_last_sec_shown  = 0;
+uint16_t g_voice_peak_accum      = 0;
+uint8_t* g_voice_adpcm_buf       = nullptr;
+size_t   g_voice_adpcm_cap       = 0;
 lyra::ImaAdpcmStreamEncoder g_adpcm_encoder;
 TouchDrvCST92xx g_touch;
-bool     g_touch_ready          = false;
-lyra::BrainMode g_last_mode     = lyra::BrainMode::Gemini;
+bool     g_touch_ready           = false;
+bool     g_touch_was_down        = false;
+lyra::BrainMode g_last_mode      = lyra::BrainMode::Gemini;
 
 constexpr uint64_t BATTERY_POLL_INTERVAL_MS      = 5000;
 constexpr uint64_t BRIDGE_PROBE_INTERVAL_MS      = 45000;
@@ -187,18 +191,6 @@ uint8_t* allocVoiceAdpcmBuffer(size_t& out_cap) {
     }
     out_cap = 0;
     return nullptr;
-}
-
-std::string formatRecordingSubtitle(uint32_t elapsed_sec, uint32_t max_sec) {
-    char buf[32];
-    std::snprintf(buf,
-                  sizeof(buf),
-                  "Recording %u:%02u / %u:%02u",
-                  static_cast<unsigned>(elapsed_sec / 60U),
-                  static_cast<unsigned>(elapsed_sec % 60U),
-                  static_cast<unsigned>(max_sec / 60U),
-                  static_cast<unsigned>(max_sec % 60U));
-    return std::string(buf);
 }
 
 bool isHttpsUrl(const std::string& url) {
@@ -1729,6 +1721,173 @@ void processRecordedVoiceTurn(const uint8_t* adpcm_data, size_t adpcm_bytes, siz
     g_logger.warn("VOICE", "Bridge returned error (last_code=" + std::to_string(last_code) + ")");
 }
 
+bool startVoiceRecording(uint64_t now, bool via_touch) {
+    if (g_voice_recording) {
+        return true;
+    }
+    g_voice_adpcm_buf = allocVoiceAdpcmBuffer(g_voice_adpcm_cap);
+    if (g_voice_adpcm_buf == nullptr) {
+        g_logger.error("VOICE", "Failed to allocate PSRAM ADPCM recording buffer");
+        return false;
+    }
+    g_adpcm_encoder.reset(g_voice_adpcm_buf, g_voice_adpcm_cap);
+    g_voice_recording       = true;
+    g_voice_via_touch       = via_touch;
+    g_voice_record_start_ms = now;
+    g_voice_last_meter_ms   = now;
+    g_voice_last_sec_shown  = 0;
+    g_voice_peak_accum      = 0;
+    g_power.onVoiceActivity(now);
+    if (WiFi.status() != WL_CONNECTED) {
+        g_protocol.broadcastTelemetry();
+    }
+
+    static constexpr float kListenChime[] = {523.25f, 783.99f};
+    g_audio_hal.playToneChime(kListenChime, 2, 65);
+    g_ui.setSpeaking(true, now);
+    g_ui.setListening(true, 0, 12, now);
+    g_audio_hal.flushMicRx();
+    g_protocol.broadcastTelemetry();
+    g_logger.info("VOICE", std::string("Started recording via ") + (via_touch ? "touchscreen" : "BOOT"));
+    return true;
+}
+
+void cancelVoiceRecording(uint64_t now) {
+    if (!g_voice_recording) {
+        return;
+    }
+    g_voice_recording = false;
+    g_voice_via_touch = false;
+    if (g_voice_adpcm_buf != nullptr) {
+        free(g_voice_adpcm_buf);
+        g_voice_adpcm_buf = nullptr;
+        g_voice_adpcm_cap = 0;
+    }
+    g_ui.setListening(false, 0, 0, now);
+    g_ui.setSpeaking(false, now);
+    static constexpr float kCancelChime[] = {523.25f, 392.0f};
+    g_audio_hal.playToneChime(kCancelChime, 2, 60);
+    g_power.recordActivity(now, lyra::WakeReason::Touch);
+    g_protocol.broadcastTelemetry();
+    g_logger.info("VOICE", "Canceled voice recording");
+}
+
+void finishVoiceRecordingAndSend(uint64_t now) {
+    if (!g_voice_recording) {
+        return;
+    }
+    g_voice_recording = false;
+    g_voice_via_touch = false;
+    uint64_t rec_ms   = (now >= g_voice_record_start_ms) ? (now - g_voice_record_start_ms) : 0ULL;
+    g_ui.setListening(false, 0, 0, now);
+
+    if (g_voice_adpcm_buf != nullptr) {
+        size_t adpcm_bytes = g_adpcm_encoder.finish();
+        size_t samples     = g_adpcm_encoder.samplesEncoded();
+        if (rec_ms >= VOICE_MIN_RECORD_MS && samples >= 4800 && adpcm_bytes > 4) {
+            processRecordedVoiceTurn(g_voice_adpcm_buf, adpcm_bytes, samples, now);
+        } else {
+            static constexpr float kShortDiscardChime[] = {440.0f, 349.23f};
+            g_audio_hal.playToneChime(kShortDiscardChime, 2, 50);
+            g_ui.setSpeaking(false, now);
+            g_ui.dismissCard();
+            g_protocol.broadcastTelemetry();
+            g_logger.info("VOICE", "Discarded short voice clip (<300ms)");
+        }
+        free(g_voice_adpcm_buf);
+        g_voice_adpcm_buf = nullptr;
+        g_voice_adpcm_cap = 0;
+    } else {
+        g_ui.setSpeaking(false, now);
+        g_protocol.broadcastTelemetry();
+    }
+}
+
+void tickVoiceRecording(uint64_t now) {
+    if (!g_voice_recording || g_voice_adpcm_buf == nullptr) {
+        return;
+    }
+    g_power.onVoiceActivity(now);
+
+    size_t samples_so_far = g_adpcm_encoder.samplesEncoded();
+    if (samples_so_far < VOICE_MAX_REC_SAMPLES && !g_adpcm_encoder.isFull()) {
+        int16_t pcm_chunk[256];
+        size_t  remain = VOICE_MAX_REC_SAMPLES - samples_so_far;
+        size_t  want   = (remain < 256U) ? remain : 256U;
+        size_t  got    = g_audio_hal.readMonoMicPcm(pcm_chunk, want);
+        if (got > 0) {
+            g_adpcm_encoder.encodeChunk(pcm_chunk, got);
+            for (size_t i = 0; i < got; ++i) {
+                int32_t a = pcm_chunk[i] < 0 ? -static_cast<int32_t>(pcm_chunk[i]) : static_cast<int32_t>(pcm_chunk[i]);
+                if (a > static_cast<int32_t>(g_voice_peak_accum)) {
+                    g_voice_peak_accum = static_cast<uint16_t>(a > 32767 ? 32767 : a);
+                }
+            }
+        }
+    }
+
+    uint64_t t_rec       = g_system_hal.millis();
+    uint32_t elapsed_sec = static_cast<uint32_t>((t_rec - g_voice_record_start_ms) / 1000ULL);
+    if (elapsed_sec > VOICE_MAX_REC_SEC) elapsed_sec = VOICE_MAX_REC_SEC;
+
+    if (elapsed_sec != g_voice_last_sec_shown || (t_rec - g_voice_last_meter_ms) >= 150ULL) {
+        g_voice_last_sec_shown = elapsed_sec;
+        g_voice_last_meter_ms  = t_rec;
+        uint32_t pct           = static_cast<uint32_t>(g_voice_peak_accum) / 85U;
+        if (pct < 8U) pct = 8U;
+        if (pct > 100U) pct = 100U;
+        g_voice_peak_accum = 0;
+        g_ui.updateListeningProgress(elapsed_sec, static_cast<uint8_t>(pct));
+    }
+
+    if (g_adpcm_encoder.samplesEncoded() >= VOICE_MAX_REC_SAMPLES || g_adpcm_encoder.isFull()) {
+        g_boot_voice_handled = true;
+        finishVoiceRecordingAndSend(g_system_hal.millis());
+    }
+}
+
+lyra::TouchAction processTouchTapAt(int16_t x, int16_t y, uint64_t now, bool bypass_start_lockout) {
+    int32_t dx            = static_cast<int32_t>(x) - 233;
+    int32_t dy            = static_cast<int32_t>(y) - 233;
+    bool    in_touch_zone = (dx * dx + dy * dy) <= (212 * 212);
+    if (!in_touch_zone && !g_power.isSleeping() && !g_ui.timerState().ringing) {
+        return lyra::TouchAction::None;
+    }
+    if (g_power.isSleeping()) {
+        g_power.onButtonPress(false, now);
+        return lyra::TouchAction::None;
+    }
+    if (g_voice_recording && !bypass_start_lockout && (now - g_voice_record_start_ms) <= 450ULL) {
+        return lyra::TouchAction::None;
+    }
+
+    g_power.recordActivity(now, lyra::WakeReason::Touch);
+    lyra::TouchAction action = g_ui.handleTouchTap(x, y, now);
+    switch (action) {
+        case lyra::TouchAction::VoiceStartRequested:
+            startVoiceRecording(now, /*via_touch=*/true);
+            break;
+        case lyra::TouchAction::VoiceSendRequested:
+            finishVoiceRecordingAndSend(now);
+            break;
+        case lyra::TouchAction::VoiceCancelRequested:
+            cancelVoiceRecording(now);
+            break;
+        case lyra::TouchAction::TimerCanceled: {
+            static constexpr float kCancelChime[] = {523.25f, 392.0f};
+            g_audio_hal.playToneChime(kCancelChime, 2, 60);
+            g_protocol.broadcastTelemetry();
+            break;
+        }
+        case lyra::TouchAction::AlarmSilenced:
+            g_protocol.broadcastTelemetry();
+            break;
+        default:
+            break;
+    }
+    return action;
+}
+
 bool tryConnectSingleSsid(const std::string& ssid, const std::string& pass) {
     g_logger.info("WIFI",
                   "Attempting Wi-Fi station connect to '" + ssid + "'"
@@ -2185,6 +2344,27 @@ void setup() {
             g_usb_transport.writeLine(out);
             return;
         }
+        if (line.find("\"sim_touch\"") != std::string::npos) {
+            int               tx     = extractJsonIntField(line, "x", 233);
+            int               ty     = extractJsonIntField(line, "y", 226);
+            uint64_t          t_now  = g_system_hal.millis();
+            lyra::TouchAction action = processTouchTapAt(
+                static_cast<int16_t>(tx), static_cast<int16_t>(ty), t_now, /*bypass_start_lockout=*/true);
+            const lyra::VisualCard& vc  = g_ui.currentCard();
+            const lyra::TimerState& tmr = g_ui.timerState();
+            std::string res = std::string("{\"type\":\"sim_touch\",\"ok\":true,\"x\":") + std::to_string(tx)
+                              + ",\"y\":" + std::to_string(ty)
+                              + ",\"action\":" + lyra::json::quote(lyra::touchActionToString(action))
+                              + ",\"active_mode\":" + lyra::json::quote(g_ui.modeString())
+                              + ",\"listening\":" + (g_ui.isListening() ? "true" : "false")
+                              + ",\"card_active\":" + (vc.visible ? "true" : "false")
+                              + ",\"card_kind\":" + lyra::json::quote(vc.visible ? vc.kind : std::string("none"))
+                              + ",\"timer_active\":" + (tmr.active ? "true" : "false")
+                              + ",\"timer_ringing\":" + (tmr.ringing ? "true" : "false")
+                              + ",\"sleeping\":" + (g_power.isSleeping() ? "true" : "false") + "}";
+            g_usb_transport.writeLine(res);
+            return;
+        }
         g_protocol.handleCommandLine(
             line,
             lyra::CommandSource::UsbSerial,
@@ -2319,10 +2499,9 @@ void loop() {
         g_logger.info("WIFI", std::string("Wi-Fi state changed: ") + (wifi_now ? ("connected (" + s + ")") : "disconnected -> relay_needed=true"));
     }
 
-    // 2. Poll physical BOOT button (GPIO 0, active-low):
-    //    - Quick tap (< 250ms): wakes device or dismisses active PiP card
-    //    - Hold (>= 250ms): records 16kHz mono PCM via ES7210 into PSRAM, posts to
-    //      Arch PC /voice bridge on release, and plays Gemini Ursa TTS on speaker!
+    // 2. Poll physical BOOT button (GPIO 0, active-low — still works unchanged when uncased!):
+    //    - Quick tap (< 250ms): wakes device, cancels touch recording, or dismisses active PiP card
+    //    - Hold (>= 250ms): records 16kHz mono PCM via ES7210 into PSRAM, posts to /voice on release!
     bool boot_low = (digitalRead(lyra::config::hw::PIN_BTN_BOOT) == LOW);
     if (boot_low && !g_boot_pressed) {
         g_boot_pressed         = true;
@@ -2335,88 +2514,25 @@ void loop() {
     } else if (boot_low && g_boot_pressed) {
         if (!g_voice_recording && !g_boot_voice_handled
             && (now - g_boot_press_ms) >= BOOT_HOLD_THRESHOLD_MS) {
-            g_voice_adpcm_buf = allocVoiceAdpcmBuffer(g_voice_adpcm_cap);
-            if (g_voice_adpcm_buf != nullptr) {
-                g_adpcm_encoder.reset(g_voice_adpcm_buf, g_voice_adpcm_cap);
-                g_voice_recording       = true;
-                g_voice_record_start_ms = now;
-                g_voice_last_sec_shown  = 0;
-                g_power.onVoiceActivity(now);
-                if (WiFi.status() != WL_CONNECTED) {
-                    g_protocol.broadcastTelemetry();
-                }
-
-                static constexpr float kListenChime[] = {523.25f, 783.99f};
-                g_audio_hal.playToneChime(kListenChime, 2, 65);
-                g_ui.setSpeaking(true, now);
-                g_ui.showCard(lyra::CardType::Text,
-                              "LISTENING...",
-                              "Speak Now",
-                              formatRecordingSubtitle(0, VOICE_MAX_REC_SEC),
-                              now);
-                g_audio_hal.flushMicRx();
-            }
-        }
-        if (g_voice_recording && g_voice_adpcm_buf != nullptr) {
-            size_t samples_so_far = g_adpcm_encoder.samplesEncoded();
-            if (samples_so_far < VOICE_MAX_REC_SAMPLES && !g_adpcm_encoder.isFull()) {
-                int16_t pcm_chunk[256];
-                size_t  remain = VOICE_MAX_REC_SAMPLES - samples_so_far;
-                size_t  want   = (remain < 256U) ? remain : 256U;
-                size_t  got    = g_audio_hal.readMonoMicPcm(pcm_chunk, want);
-                if (got > 0) {
-                    g_adpcm_encoder.encodeChunk(pcm_chunk, got);
-                }
-            }
-            uint64_t t_rec       = g_system_hal.millis();
-            uint32_t elapsed_sec = static_cast<uint32_t>((t_rec - g_voice_record_start_ms) / 1000ULL);
-            if (elapsed_sec > VOICE_MAX_REC_SEC) elapsed_sec = VOICE_MAX_REC_SEC;
-            if (elapsed_sec != g_voice_last_sec_shown) {
-                g_voice_last_sec_shown = elapsed_sec;
-                g_ui.showCard(lyra::CardType::Text,
-                              "LISTENING...",
-                              "Speak Now",
-                              formatRecordingSubtitle(elapsed_sec, VOICE_MAX_REC_SEC),
-                              t_rec);
-            }
-            if (g_adpcm_encoder.samplesEncoded() >= VOICE_MAX_REC_SAMPLES || g_adpcm_encoder.isFull()) {
-                // Reached 5-minute cap -> finalize ADPCM, process immediately, wait for release
-                g_voice_recording    = false;
-                g_boot_voice_handled = true;
-                size_t adpcm_bytes   = g_adpcm_encoder.finish();
-                processRecordedVoiceTurn(g_voice_adpcm_buf,
-                                         adpcm_bytes,
-                                         g_adpcm_encoder.samplesEncoded(),
-                                         g_system_hal.millis());
-                free(g_voice_adpcm_buf);
-                g_voice_adpcm_buf = nullptr;
-                g_voice_adpcm_cap = 0;
-            }
+            startVoiceRecording(now, /*via_touch=*/false);
         }
     } else if (!boot_low && g_boot_pressed) {
         g_boot_pressed         = false;
         g_last_boot_release_ms = now;
-        if (g_voice_recording) {
-            g_voice_recording    = false;
+        if (g_voice_recording && !g_voice_via_touch) {
             g_boot_voice_handled = true;
-            uint64_t rec_ms      = now - g_voice_record_start_ms;
-            if (g_voice_adpcm_buf != nullptr) {
-                size_t adpcm_bytes = g_adpcm_encoder.finish();
-                size_t samples     = g_adpcm_encoder.samplesEncoded();
-                if (rec_ms >= VOICE_MIN_RECORD_MS && samples >= 4800 && adpcm_bytes > 4) {
-                    processRecordedVoiceTurn(g_voice_adpcm_buf, adpcm_bytes, samples, now);
-                } else {
-                    g_ui.setSpeaking(false, now);
-                    g_ui.dismissCard();
-                }
-                free(g_voice_adpcm_buf);
-                g_voice_adpcm_buf = nullptr;
-                g_voice_adpcm_cap = 0;
-            }
+            finishVoiceRecordingAndSend(now);
+        } else if (g_voice_recording && g_voice_via_touch) {
+            cancelVoiceRecording(now);
         } else if (!g_boot_voice_handled && !g_boot_woke_from_sleep) {
             g_power.onButtonPress(/*is_boot_button=*/true, now);
             g_ui.onSideButton();
         }
+    }
+
+    // 2b. Shared voice recording pump (runs for BOTH touchscreen tap-to-talk and BOOT hold-to-talk!)
+    if (g_voice_recording) {
+        tickVoiceRecording(now);
     }
 
     // 3. Periodic AXP2101 battery telemetry poll
@@ -2442,35 +2558,18 @@ void loop() {
         g_power.onVoiceActivity(now);
     }
 
-    // 5. Capacitive touchscreen tap: wake or dismiss PiP card / cycle mode!
-    //    Locked out while holding BOOT (and for 650ms after release) and ignores bezel-edge
-    //    grazes (outside r=175px from center) so gripping the charm to press BOOT never switches cards.
-    if (g_touch_ready && !g_boot_pressed && !g_voice_recording
-        && (now - g_last_boot_release_ms) > 650 && (now - g_last_touch_ms) > 350) {
+    // 5. Capacitive touchscreen tap (100% buttonless operation — works idle AND while recording!):
+    //    Edge-triggered (g_touch_was_down), 450ms start lockout during recording, expanded r<=212px
+    //    so bottom Mode Pill and CANCEL/SEND action pills register reliably inside the 3D capsule.
+    if (g_touch_ready && !g_boot_pressed && (now - g_last_boot_release_ms) > 650) {
         int16_t tx[2], ty[2];
-        if (g_touch.getPoint(tx, ty, 1) > 0) {
-            int32_t dx             = static_cast<int32_t>(tx[0]) - 233;
-            int32_t dy             = static_cast<int32_t>(ty[0]) - 233;
-            int32_t max_r          = (g_ui.isCardVisible() || g_ui.isTimerBusy()) ? 202 : 175;
-            bool    in_touch_zone  = (dx * dx + dy * dy) <= (max_r * max_r);
-            if (!in_touch_zone && !g_power.isSleeping() && !g_ui.timerState().ringing) {
-                // Ignore accidental palm/finger bezel edge touches while awake
-            } else {
-                g_last_touch_ms = now;
-                if (g_power.isSleeping()) {
-                    g_power.onButtonPress(false, now);
-                } else {
-                    g_power.recordActivity(now, lyra::WakeReason::Touch);
-                    lyra::TouchAction action = g_ui.handleTouchTap(tx[0], ty[0], now);
-                    if (action == lyra::TouchAction::TimerCanceled) {
-                        static constexpr float kCancelChime[] = {523.25f, 392.0f};
-                        g_audio_hal.playToneChime(kCancelChime, 2, 60);
-                        g_protocol.broadcastTelemetry();
-                    } else if (action == lyra::TouchAction::AlarmSilenced) {
-                        g_protocol.broadcastTelemetry();
-                    }
-                }
-            }
+        bool    touch_now = (g_touch.getPoint(tx, ty, 1) > 0);
+        if (touch_now && !g_touch_was_down && (now - g_last_touch_ms) > 250) {
+            g_touch_was_down = true;
+            g_last_touch_ms  = now;
+            processTouchTapAt(tx[0], ty[0], now, /*bypass_start_lockout=*/false);
+        } else if (!touch_now) {
+            g_touch_was_down = false;
         }
     }
 

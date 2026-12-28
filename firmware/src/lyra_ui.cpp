@@ -75,6 +75,21 @@ const char* cardTypeToString(CardType type) {
     return "none";
 }
 
+const char* touchActionToString(TouchAction action) {
+    switch (action) {
+        case TouchAction::None:                 return "none";
+        case TouchAction::ModeCycled:           return "mode_cycled";
+        case TouchAction::CardDismissed:        return "card_dismissed";
+        case TouchAction::TimerReopened:        return "timer_reopened";
+        case TouchAction::TimerCanceled:        return "timer_canceled";
+        case TouchAction::AlarmSilenced:        return "alarm_silenced";
+        case TouchAction::VoiceStartRequested:  return "voice_start";
+        case TouchAction::VoiceSendRequested:   return "voice_send";
+        case TouchAction::VoiceCancelRequested: return "voice_cancel";
+    }
+    return "none";
+}
+
 bool parseCardType(const std::string& str, CardType& out) {
     if (str == "inches") {
         out = CardType::Inches;
@@ -415,39 +430,83 @@ bool LyraUi::onSideButton() {
     return false;
 }
 
+void LyraUi::setListening(bool active,
+                          uint32_t elapsed_sec,
+                          uint8_t level_pct,
+                          uint64_t /*now_ms*/) {
+    listening_             = active;
+    listening_elapsed_sec_ = active ? elapsed_sec : 0U;
+    listening_level_pct_   = active ? std::min<uint8_t>(100U, level_pct) : 0U;
+    if (active) {
+        countdown_running_ = false;
+    }
+    render();
+}
+
+void LyraUi::updateListeningProgress(uint32_t elapsed_sec, uint8_t level_pct) {
+    if (!listening_) {
+        return;
+    }
+    uint8_t clamped = std::min<uint8_t>(100U, level_pct);
+    if (elapsed_sec == listening_elapsed_sec_ && clamped == listening_level_pct_) {
+        return;
+    }
+    listening_elapsed_sec_ = elapsed_sec;
+    listening_level_pct_   = clamped;
+    render();
+}
+
 TouchAction LyraUi::handleTouchTap(int16_t x, int16_t y, uint64_t now_ms) {
+    // 1. While actively recording voice on Listening screen:
+    //    Left lower pill -> CANCEL; right lower pill OR upper card -> SEND
+    if (listening_) {
+        if (x < 233 && y >= 305) {
+            return TouchAction::VoiceCancelRequested;
+        }
+        return TouchAction::VoiceSendRequested;
+    }
+    // 2. While timer alarm is ringing: ANY tap anywhere silences & clears alarm
     if (timer_.ringing) {
         stopRingingTimer();
         return TouchAction::AlarmSilenced;
     }
+    // 3. While running Timer PiP card is visible: HIDE (left/upper) vs CANCEL (right lower)
     if (card_.visible && card_.type == CardType::Timer && timer_.active) {
-        // Right lower half (CANCEL button zone): cancel active hardware timer immediately
         if (x >= 233 && y >= 305) {
             cancelTimer(now_ms);
             return TouchAction::TimerCanceled;
         }
-        // Anywhere else on running Timer card (including HIDE button): hide card, keep ticking in bg
         dismissCard();
         return TouchAction::CardDismissed;
     }
+    // 4. While any other PiP card is visible: tap dismisses back to Lyra avatar
     if (card_.visible) {
         dismissCard();
         return TouchAction::CardDismissed;
     }
-    // On avatar screen while a timer runs in background: tapping the TIMER pill reopens full Timer card
-    // Pill is drawn at x=[114..352], y=[326..354]; hit zone padded +-18px -> x=[96..370], y=[308..372].
-    if (timer_.active && !timer_.ringing && x >= 96 && x <= 370 && y >= 308 && y <= 372) {
+    // 5. On Avatar screen (!card_.visible && !listening_):
+    //    5a. Background TIMER m:ss pill (y=[308..354], x=[96..370]) -> reopen full Timer card
+    if (timer_.active && !timer_.ringing && x >= 96 && x <= 370 && y >= 308 && y <= 354) {
         std::string sub = (timer_.label.empty() || timer_.label == "Timer") ? "Running on Charm"
                                                                             : timer_.label;
         showCard(CardType::Timer, "Timer", formatTimerDuration(timer_.remaining_sec), sub, now_ms, "timer");
         return TouchAction::TimerReopened;
     }
-    // Standard avatar tap: cycle Local Gemma -> Gemini AI Pro -> Antigravity
-    BrainMode next = (mode_ == BrainMode::Gemma)
-                         ? BrainMode::Gemini
-                         : (mode_ == BrainMode::Gemini) ? BrainMode::Antigravity : BrainMode::Gemma;
-    setMode(next);
-    return TouchAction::ModeCycled;
+    //    5b. Bottom Mode Pill (y >= 352, x=[96..370]) -> cycle Gemma -> Gemini -> Antigravity
+    if (y >= 352 && x >= 96 && x <= 370) {
+        BrainMode next = (mode_ == BrainMode::Gemma)
+                             ? BrainMode::Gemini
+                             : (mode_ == BrainMode::Gemini) ? BrainMode::Antigravity : BrainMode::Gemma;
+        setMode(next);
+        return TouchAction::ModeCycled;
+    }
+    //    5c. Lyra's Avatar + glowing Mic Badge -> start buttonless voice recording!
+    const int16_t avatar_bottom = timer_.active ? 308 : 346;
+    if (x >= 100 && x <= 366 && y >= 106 && y < avatar_bottom) {
+        return TouchAction::VoiceStartRequested;
+    }
+    //    5d. Stray outer bezel tap -> ignore cleanly
+    return TouchAction::None;
 }
 
 void LyraUi::tick(uint64_t now_ms) {
@@ -555,10 +614,14 @@ DisplayFrameState LyraUi::buildFrameSnapshot() const {
     frame.display_on          = display_.isDisplayOn();
     frame.mode_available      = isModeAvailable(mode_);
     frame.unavailable_label   = modeUnavailableReason(mode_);
-    frame.timer_active        = timer_.active;
-    frame.timer_ringing       = timer_.ringing;
-    frame.timer_remaining_sec = timer_.remaining_sec;
-    frame.timer_label         = timer_.label;
+    frame.timer_active          = timer_.active;
+    frame.timer_ringing         = timer_.ringing;
+    frame.timer_remaining_sec   = timer_.remaining_sec;
+    frame.timer_label           = timer_.label;
+    frame.listening             = listening_;
+    frame.listening_elapsed_sec = listening_elapsed_sec_;
+    frame.listening_max_sec     = listening_max_sec_;
+    frame.listening_level_pct   = listening_level_pct_;
     return frame;
 }
 
